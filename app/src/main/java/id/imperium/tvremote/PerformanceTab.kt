@@ -1,6 +1,27 @@
 package id.imperium.tvremote
 
+import android.content.Intent
+import androidx.compose.foundation.gestures.detectTapGestures
+import androidx.compose.foundation.text.KeyboardActions
+import androidx.compose.foundation.text.KeyboardOptions
+import androidx.compose.material3.AlertDialog
+import androidx.compose.material3.OutlinedTextField
+import androidx.compose.material3.TextButton
+import androidx.compose.ui.focus.FocusRequester
+import androidx.compose.ui.focus.focusRequester
+import androidx.compose.ui.input.pointer.pointerInput
+import androidx.compose.ui.text.TextRange
+import androidx.compose.ui.text.input.ImeAction
+import androidx.compose.ui.text.input.KeyboardType
+import androidx.compose.ui.text.input.TextFieldValue
+import androidx.compose.ui.window.Dialog
+import androidx.compose.ui.window.DialogProperties
+import android.net.Uri
 import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.ui.platform.LocalContext
+import androidx.compose.runtime.rememberCoroutineScope
+import kotlinx.coroutines.launch
+import org.json.JSONObject
 import androidx.compose.foundation.Image
 import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
@@ -65,42 +86,110 @@ fun PerformanceTab(vm: RemoteViewModel) {
             }
         }
     }
-    val s = vm.stats
-
     Column(
         Modifier.fillMaxSize().verticalScroll(rememberScrollState()).padding(16.dp),
         verticalArrangement = Arrangement.spacedBy(12.dp),
     ) {
-        if (!vm.connected) {
-            Text("Hubungkan dulu ke proyektor.", color = TextDim)
-            return@Column
-        }
-        BrightnessCard(vm)
-        SleepCard(vm)
-        ScreenshotCard(vm)
-        if (s == null) {
-            Text("Membaca data...", color = TextDim)
-            return@Column
-        }
-        Meter("CPU", "${s.cpuPercent}%", s.cpuPercent / 100f)
-        // Android keeps RAM nearly full on purpose (cached apps), so a high value here is not a warning.
-        Meter("RAM", "${s.memUsedMb} / ${s.memTotalMb} MB", s.memUsedMb.toFloat() / s.memTotalMb.coerceAtLeast(1), TextDim)
+        if (!vm.connected) Text("Hubungkan dulu ke proyektor.", color = TextDim)
+        else SystemCards(vm)
+        UpdateCard()
+    }
+}
 
-        Card {
-            Text("Proses paling berat", color = Color.White, fontSize = 16.sp, fontWeight = FontWeight.SemiBold)
-            Spacer(Modifier.height(8.dp))
-            if (s.top.isEmpty()) Text("Memuat...", color = TextDim, fontSize = 13.sp)
-            s.top.forEach { p ->
-                Row(Modifier.fillMaxWidth().padding(vertical = 4.dp)) {
-                    Text(p.name, color = Color.White, fontSize = 14.sp, maxLines = 1, overflow = TextOverflow.Ellipsis, modifier = Modifier.weight(1f))
-                    Spacer(Modifier.width(12.dp))
-                    Text(p.memory, color = TextDim, fontSize = 13.sp)
-                    Spacer(Modifier.width(16.dp))
-                    Text("%.1f%%".format(p.cpuPercent), color = Good, fontSize = 14.sp)
+@Composable
+private fun SystemCards(vm: RemoteViewModel) {
+    val s = vm.stats
+    BrightnessCard(vm)
+    SleepCard(vm)
+    ScreenshotCard(vm)
+    if (s == null) {
+        Text("Membaca data...", color = TextDim)
+        return
+    }
+    Meter("CPU", "${s.cpuPercent}%", s.cpuPercent / 100f)
+    // Android keeps RAM nearly full on purpose (cached apps), so a high value here is not a warning.
+    Meter("RAM", "${s.memUsedMb} / ${s.memTotalMb} MB", s.memUsedMb.toFloat() / s.memTotalMb.coerceAtLeast(1), TextDim)
+
+    Card {
+        Text("Proses paling berat", color = Color.White, fontSize = 16.sp, fontWeight = FontWeight.SemiBold)
+        Spacer(Modifier.height(8.dp))
+        if (s.top.isEmpty()) Text("Memuat...", color = TextDim, fontSize = 13.sp)
+        s.top.forEach { p ->
+            Row(Modifier.fillMaxWidth().padding(vertical = 4.dp)) {
+                Text(p.name, color = Color.White, fontSize = 14.sp, maxLines = 1, overflow = TextOverflow.Ellipsis, modifier = Modifier.weight(1f))
+                Spacer(Modifier.width(12.dp))
+                Text(p.memory, color = TextDim, fontSize = 13.sp)
+                Spacer(Modifier.width(16.dp))
+                Text("%.1f%%".format(p.cpuPercent), color = Good, fontSize = 14.sp)
+            }
+        }
+    }
+    Text("Diperbarui tiap 2 detik, daftar proses tiap 6 detik.", color = TextDim, fontSize = 12.sp)
+}
+
+private const val LATEST_RELEASE = "https://api.github.com/repos/OcatZ0/tv-remote/releases/latest"
+
+private class Release(val version: String, val url: String)
+
+/** Blocking. The APK asset link, or the release page when a release has no APK. */
+private fun latestRelease(): Release {
+    val o = JSONObject(YouTube.download(LATEST_RELEASE).toString(Charsets.UTF_8))
+    val assets = o.getJSONArray("assets")
+    val apk = (0 until assets.length()).map { assets.getJSONObject(it) }.firstOrNull { it.optString("name").endsWith(".apk") }
+    return Release(o.getString("tag_name").removePrefix("v"), apk?.optString("browser_download_url") ?: o.getString("html_url"))
+}
+
+private fun isNewer(latest: String, current: String): Boolean {
+    val a = latest.split('.').map { it.toIntOrNull() ?: 0 }
+    val b = current.split('.').map { it.toIntOrNull() ?: 0 }
+    for (i in 0 until maxOf(a.size, b.size)) {
+        val diff = a.getOrElse(i) { 0 } - b.getOrElse(i) { 0 }
+        if (diff != 0) return diff > 0
+    }
+    return false
+}
+
+// Only checks when asked and only offers the download; installing stays the user's choice.
+@Composable
+private fun UpdateCard() {
+    val context = LocalContext.current
+    val current = remember { context.packageManager.getPackageInfo(context.packageName, 0).versionName ?: "0" }
+    val scope = rememberCoroutineScope()
+    var checking by remember { mutableStateOf(false) }
+    var newer by remember { mutableStateOf<Release?>(null) }
+    var message by remember { mutableStateOf<String?>(null) }
+    Card {
+        Row(verticalAlignment = Alignment.CenterVertically) {
+            Column(Modifier.weight(1f)) {
+                Text("Versi app", color = TextDim, fontSize = 14.sp)
+                Text(current, color = Color.White, fontSize = 17.sp, fontWeight = FontWeight.SemiBold)
+            }
+            if (checking) CircularProgressIndicator(Modifier.size(20.dp), strokeWidth = 2.dp)
+            else Chip("Cek update") {
+                checking = true
+                message = null
+                scope.launch {
+                    withContext(Dispatchers.IO) { runCatching { latestRelease() } }
+                        .onSuccess { release ->
+                            newer = release.takeIf { isNewer(it.version, current) }
+                            if (newer == null) message = "Sudah versi terbaru."
+                        }
+                        .onFailure { message = "Gagal cek update, periksa internet HP." }
+                    checking = false
                 }
             }
         }
-        Text("Diperbarui tiap 2 detik, daftar proses tiap 6 detik.", color = TextDim, fontSize = 12.sp)
+        newer?.let { release ->
+            Spacer(Modifier.height(10.dp))
+            Row(verticalAlignment = Alignment.CenterVertically) {
+                Text("Versi ${release.version} tersedia", color = Accent, fontSize = 14.sp, modifier = Modifier.weight(1f))
+                Chip("Download") { context.startActivity(Intent(Intent.ACTION_VIEW, Uri.parse(release.url))) }
+            }
+        }
+        message?.let {
+            Spacer(Modifier.height(6.dp))
+            Text(it, color = TextDim, fontSize = 13.sp)
+        }
     }
 }
 
@@ -130,11 +219,20 @@ private fun Meter(label: String, value: String, fraction: Float, fixedColor: Col
 private fun BrightnessCard(vm: RemoteViewModel) {
     var dragging by remember { mutableStateOf(false) }
     var value by remember { mutableFloatStateOf(0f) }
+    var typing by remember { mutableStateOf(false) }
     val shown = if (dragging) value else (vm.brightness ?: 0).toFloat()
     Card {
-        Row {
+        Row(verticalAlignment = Alignment.CenterVertically) {
             Text("Brightness lampu", color = TextDim, fontSize = 14.sp, modifier = Modifier.weight(1f))
-            Text(if (vm.brightness == null) "-" else shown.toInt().toString(), color = Color.White, fontSize = 22.sp, fontWeight = FontWeight.SemiBold)
+            Text(
+                if (vm.brightness == null) "-" else shown.toInt().toString(),
+                color = Color.White, fontSize = 22.sp, fontWeight = FontWeight.SemiBold,
+                modifier = Modifier
+                    .clip(RoundedCornerShape(8.dp))
+                    .clickable(enabled = vm.brightness != null, onClickLabel = "Ketik nilai") { typing = true }
+                    .background(SurfaceHigh)
+                    .padding(horizontal = 10.dp, vertical = 2.dp),
+            )
         }
         // Sent while dragging: the socket write is instant, so the lamp follows the finger.
         Slider(
@@ -150,6 +248,33 @@ private fun BrightnessCard(vm: RemoteViewModel) {
             colors = SliderDefaults.colors(thumbColor = Accent, activeTrackColor = Accent),
         )
     }
+    if (typing) BrightnessInput(shown.toInt(), onDismiss = { typing = false }) { vm.setBrightness(it); typing = false }
+}
+
+@Composable
+private fun BrightnessInput(current: Int, onDismiss: () -> Unit, onSet: (Int) -> Unit) {
+    var text by remember { mutableStateOf(TextFieldValue(current.toString(), TextRange(0, current.toString().length))) }
+    val focus = remember { FocusRequester() }
+    LaunchedEffect(Unit) { focus.requestFocus() }
+    // Out-of-range input snaps to the nearest end instead of being rejected.
+    val submit = { text.text.toIntOrNull()?.let { onSet(it.coerceIn(0, 100)) } ?: onDismiss() }
+    AlertDialog(
+        onDismissRequest = onDismiss,
+        title = { Text("Brightness lampu") },
+        text = {
+            OutlinedTextField(
+                value = text,
+                onValueChange = { next -> if (next.text.length <= 4 && next.text.all { it.isDigit() || it == '-' }) text = next },
+                singleLine = true,
+                supportingText = { Text("0 sampai 100") },
+                keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Number, imeAction = ImeAction.Done),
+                keyboardActions = KeyboardActions(onDone = { submit() }),
+                modifier = Modifier.focusRequester(focus),
+            )
+        },
+        confirmButton = { TextButton(onClick = { submit() }) { Text("Atur", color = Accent) } },
+        dismissButton = { TextButton(onClick = onDismiss) { Text("Batal", color = TextDim) } },
+    )
 }
 
 @Composable
@@ -173,6 +298,7 @@ private fun SleepCard(vm: RemoteViewModel) {
 
 @Composable
 private fun ScreenshotCard(vm: RemoteViewModel) {
+    var enlarged by remember { mutableStateOf(false) }
     Card {
         Row(verticalAlignment = Alignment.CenterVertically) {
             Text("Layar proyektor", color = TextDim, fontSize = 14.sp, modifier = Modifier.weight(1f))
@@ -181,7 +307,28 @@ private fun ScreenshotCard(vm: RemoteViewModel) {
         }
         vm.screenshot?.let {
             Spacer(Modifier.height(10.dp))
-            Image(it, contentDescription = "Layar proyektor", contentScale = ContentScale.FillWidth, modifier = Modifier.fillMaxWidth().clip(RoundedCornerShape(10.dp)))
+            Image(
+                it, contentDescription = "Layar proyektor", contentScale = ContentScale.FillWidth,
+                modifier = Modifier.fillMaxWidth().clip(RoundedCornerShape(10.dp)).clickable(onClickLabel = "Perbesar") { enlarged = true },
+            )
+        }
+    }
+    val shot = vm.screenshot
+    if (enlarged && shot != null) {
+        Dialog(onDismissRequest = { enlarged = false }, properties = DialogProperties(usePlatformDefaultWidth = false)) {
+            Box(
+                Modifier
+                    .fillMaxSize()
+                    .background(Color.Black.copy(alpha = 0.85f))
+                    .clickable(onClickLabel = "Tutup") { enlarged = false },
+                contentAlignment = Alignment.Center,
+            ) {
+                // Taps on the picture itself are swallowed so only the backdrop closes it.
+                Image(
+                    shot, contentDescription = "Layar proyektor", contentScale = ContentScale.Fit,
+                    modifier = Modifier.fillMaxWidth().padding(12.dp).clip(RoundedCornerShape(10.dp)).pointerInput(Unit) { detectTapGestures { } },
+                )
+            }
         }
     }
 }

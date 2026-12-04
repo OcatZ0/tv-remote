@@ -64,7 +64,7 @@ object YouTube {
 
     private fun get(url: String): String = download(url).toString(Charsets.UTF_8)
 
-    private fun download(url: String): ByteArray {
+    fun download(url: String): ByteArray {
         val c = URL(url).openConnection() as HttpURLConnection
         c.setRequestProperty("User-Agent", "Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/130.0 Safari/537.36")
         c.setRequestProperty("Accept-Language", "id,en;q=0.8")
