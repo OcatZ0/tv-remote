@@ -21,6 +21,10 @@ jobs:
       - uses: gradle/actions/setup-gradle@v4
       # gradle.properties pins a JDK path that only exists on the dev machine.
       - run: sed -i '/^org.gradle.java.home=/d' gradle.properties
+      # Same debug key as the dev machine, so CI builds install over local builds and over each other.
+      - env:
+          KEYSTORE: ${{ secrets.DEBUG_KEYSTORE }}
+        run: '[ -n "$KEYSTORE" ] && mkdir -p ~/.android && echo "$KEYSTORE" | base64 -d > ~/.android/debug.keystore || true'
       - run: ./gradlew assembleRelease
       - uses: actions/upload-artifact@v4
         with:
