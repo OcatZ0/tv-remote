@@ -1,0 +1,341 @@
+package id.imperium.tvremote
+
+import android.app.Application
+import android.content.Context
+import android.graphics.BitmapFactory
+import android.util.Base64
+import androidx.compose.ui.graphics.ImageBitmap
+import androidx.compose.ui.graphics.asImageBitmap
+import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableIntStateOf
+import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.setValue
+import androidx.lifecycle.AndroidViewModel
+import androidx.lifecycle.viewModelScope
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.launch
+import java.io.File
+
+data class TvApp(val component: String, val label: String = guessLabel(component), val icon: ImageBitmap? = null) {
+    val packageName get() = component.substringBefore('/')
+}
+
+// Placeholder until the real label arrives from the projector.
+private fun guessLabel(component: String): String {
+    val generic = setOf("com", "org", "net", "id", "android", "google", "tv", "stable", "apps", "app", "activity")
+    val pkg = component.substringBefore('/')
+    return (pkg.split('.').lastOrNull { it !in generic } ?: pkg).replaceFirstChar { it.uppercase() }
+}
+
+data class NowPlaying(val title: String, val subtitle: String, val playing: Boolean)
+
+private const val SMARTTUBE = "org.smarttube.stable"
+private const val SMARTTUBE_MAIN = "$SMARTTUBE/com.liskovsoft.smartyoutubetv2.tv.ui.main.SplashActivity"
+private const val PLAYER_DATA = "/data/data/$SMARTTUBE/files/app_prefs/video_player_data"
+private const val PLAYER_FIELD = "%OB%"
+private const val PLAYBACK_MODE_INDEX = 51 // PlayerData.mPlaybackMode in SmartTube's video_player_data
+private const val TIMER_END = "/data/local/tmp/tvremote-timer.end"
+private const val TOP_MARKER = "==top=="
+private val VIDEO_ID = Regex("[\\w-]{11}")
+private const val POWER_OFF = "reboot -p || su 0 reboot -p"
+
+data class ProcessStat(val cpuPercent: Double, val memory: String, val name: String)
+
+data class Stats(val cpuPercent: Int, val memUsedMb: Long, val memTotalMb: Long, val top: List<ProcessStat>)
+
+class RemoteViewModel(app: Application) : AndroidViewModel(app) {
+    private val prefs = app.getSharedPreferences("remote", Context.MODE_PRIVATE)
+    private val labelCache = app.getSharedPreferences("app_labels", Context.MODE_PRIVATE)
+    private val iconDir = File(app.filesDir, "icons").apply { mkdirs() }
+
+    var address by mutableStateOf(prefs.getString("address", "192.168.1.250:13111")!!)
+    var status by mutableStateOf("Belum terhubung")
+    var connected by mutableStateOf(false)
+    var latency by mutableStateOf<Long?>(null)
+    var busy by mutableStateOf(false)
+    var apps by mutableStateOf<List<TvApp>>(emptyList())
+    var favorites by mutableStateOf(prefs.getStringSet("favorites", emptySet())!!.toSet())
+    var stats by mutableStateOf<Stats?>(null)
+    var tab by mutableIntStateOf(0)
+    var nowPlaying by mutableStateOf<NowPlaying?>(null)
+    var volume by mutableStateOf<Int?>(null)
+    var volumeMax by mutableIntStateOf(100)
+    var playbackMode by mutableStateOf<Int?>(null)
+    var brightness by mutableStateOf<Int?>(null)
+    var sleepUntil by mutableStateOf<Long?>(null)
+    var screenshot by mutableStateOf<ImageBitmap?>(null)
+    var shooting by mutableStateOf(false)
+    var searchResults by mutableStateOf<List<Video>>(emptyList())
+    var searching by mutableStateOf(false)
+    private var pendingVideo: String? = null
+    var lastSent by mutableStateOf<Video?>(null)
+        private set
+
+    val client = RemoteClient(app.filesDir) { app.assets.open("tvremote-server.jar").use { it.readBytes() } }.apply {
+        onLatency = { latency = it }
+        onDisconnect = {
+            connected = false
+            status = "Terputus: ${it.message ?: it.javaClass.simpleName}"
+        }
+    }
+
+    fun connect(newAddress: String = address) {
+        if (busy) return
+        address = newAddress.trim()
+        prefs.edit().putString("address", address).apply()
+        val host = address.substringBefore(':')
+        val port = address.substringAfter(':', "5555").toIntOrNull() ?: 5555
+        busy = true
+        status = "Menghubungkan..."
+        viewModelScope.launch(Dispatchers.IO) {
+            try {
+                client.connect(host, port)
+                connected = true
+                status = "Terhubung"
+                pendingVideo?.let { pendingVideo = null; playVideo(it) }
+            } catch (e: Exception) {
+                connected = false
+                status = "Gagal: ${e.message ?: e.javaClass.simpleName}"
+            }
+            busy = false
+        }
+    }
+
+    fun reconnectIfNeeded() {
+        if (!client.isConnected && !busy) connect()
+    }
+
+    fun key(action: Int, keyCode: Int, repeat: Int = 0) = client.key(action, keyCode, repeat)
+
+    fun tap(keyCode: Int) {
+        client.key(android.view.KeyEvent.ACTION_DOWN, keyCode)
+        client.key(android.view.KeyEvent.ACTION_UP, keyCode)
+    }
+
+    fun text(value: String) = client.text(value)
+
+    fun moveCursor(dx: Int, dy: Int) = client.mouse(0, dx, dy)
+
+    fun scroll(notches: Int) = client.mouse(0, 0, 0, notches)
+
+    fun click() {
+        client.mouse(1, 0, 0)
+        client.mouse(0, 0, 0)
+    }
+
+    fun launch(app: TvApp) = shell("am start -n ${app.component}")
+
+    fun openPictureSettings() = shell("am start -n com.hisilicon.tvsetting/.main.SettingActivity")
+
+    fun powerOff() = shell(POWER_OFF)
+
+    /** Shared links arrive before the connection may be up, so the video waits for it. */
+    fun playVideo(id: String, video: Video? = null) {
+        // The id ends up inside a shell command on the projector, and search ids come straight from a scraped page.
+        if (!id.matches(VIDEO_ID)) return
+        lastSent = video
+        if (video == null) viewModelScope.launch(Dispatchers.IO) { YouTube.info(id)?.let { if (lastSent == null) lastSent = it } }
+        if (!connected) {
+            pendingVideo = id
+            connect()
+            return
+        }
+        shell("am start -a android.intent.action.VIEW -d 'https://www.youtube.com/watch?v=$id' $SMARTTUBE")
+    }
+
+    fun search(query: String) {
+        if (query.isBlank() || searching) return
+        searching = true
+        viewModelScope.launch(Dispatchers.IO) {
+            runCatching { YouTube.search(query) }
+                .onSuccess { searchResults = it }
+                .onFailure { status = "Gagal cari: ${it.message ?: it.javaClass.simpleName}" }
+            searching = false
+        }
+    }
+
+    /** Blocking. Now playing, plus volume in the same round trip when asked. */
+    fun refreshPlayback(withVolume: Boolean) {
+        val volumeCommand = if (withVolume) "; cmd media_session volume --stream 3 --get 2>/dev/null | grep 'volume is'" else ""
+        val out = client.shell("dumpsys media_session | grep -E 'package=|state=PlaybackState|metadata:'$volumeCommand")
+        // SmartTube publishes no title for videos opened from a link, so fall back to what this app sent.
+        nowPlaying = parseNowPlaying(out)?.let { np ->
+            if (np.title.isNotEmpty()) np
+            else np.copy(title = lastSent?.title ?: "Judul tidak diketahui", subtitle = lastSent?.channel.orEmpty())
+        }
+        Regex("volume is (\\d+) in range \\[(\\d+)\\.\\.(\\d+)]").find(out)?.let {
+            volume = it.groupValues[1].toInt()
+            volumeMax = it.groupValues[3].toInt()
+        }
+    }
+
+    fun setVolume(value: Int) {
+        volume = value
+        shell("cmd media_session volume --stream 3 --set $value")
+    }
+
+    /** Blocking. */
+    fun refreshPlaybackMode() {
+        playbackMode = client.shell("su 0 cat $PLAYER_DATA").split(PLAYER_FIELD).getOrNull(PLAYBACK_MODE_INDEX)?.trim()?.toIntOrNull()
+    }
+
+    // SmartTube keeps this setting in memory and rewrites the file on exit, so it is stopped, edited, then reopened.
+    fun setPlaybackMode(mode: Int) = viewModelScope.launch(Dispatchers.IO) {
+        runCatching {
+            client.shell("am force-stop $SMARTTUBE")
+            val fields = client.shell("su 0 cat $PLAYER_DATA").split(PLAYER_FIELD).toMutableList()
+            check(fields.size > PLAYBACK_MODE_INDEX) { "format pengaturan SmartTube tidak dikenal" }
+            fields[PLAYBACK_MODE_INDEX] = mode.toString()
+            val tmp = File(getApplication<Application>().cacheDir, "video_player_data").apply { writeText(fields.joinToString(PLAYER_FIELD)) }
+            client.push(tmp, "/data/local/tmp/tvremote-vpd")
+            // cat into the existing file keeps its owner and SELinux label; a moved file would lose both.
+            client.shell("su 0 sh -c 'cat /data/local/tmp/tvremote-vpd > $PLAYER_DATA'; rm /data/local/tmp/tvremote-vpd")
+            client.shell("am start -n $SMARTTUBE_MAIN")
+            playbackMode = mode
+        }.onFailure { status = "Gagal ubah mode: ${it.message}" }
+    }
+
+    fun refreshBrightness() = client.readBrightness { brightness = it }
+
+    fun setBrightness(value: Int) {
+        brightness = value
+        client.setBrightness(value)
+    }
+
+    /** Blocking. The timer lives on the projector, so it still fires when the phone is gone. */
+    fun refreshSleep() {
+        // [p] keeps pgrep from matching the shell running this command.
+        val numbers = client.shell("pgrep -f 'tvremote-slee[p]' > /dev/null && cat $TIMER_END; date +%s").lines().mapNotNull { it.trim().toLongOrNull() }
+        sleepUntil = if (numbers.size == 2) System.currentTimeMillis() + (numbers[0] - numbers[1]) * 1000 else null
+    }
+
+    fun setSleep(minutes: Int?) = viewModelScope.launch(Dispatchers.IO) {
+        runCatching {
+            // -9: the waiting sh ignores TERM while its sleep child runs, so a plain pkill leaves the power-off armed.
+            client.shell("pkill -9 -f 'tvremote-slee[p]'; rm -f $TIMER_END")
+            if (minutes != null) {
+                val seconds = minutes * 60
+                client.shell("umask 022; echo \$((\$(date +%s) + $seconds)) > $TIMER_END; nohup sh -c 'sleep $seconds; $POWER_OFF' tvremote-sleep > /dev/null 2>&1 &")
+            }
+            refreshSleep()
+        }.onFailure { status = "Gagal atur timer: ${it.message}" }
+    }
+
+    fun takeScreenshot() {
+        if (shooting) return
+        shooting = true
+        viewModelScope.launch(Dispatchers.IO) {
+            runCatching {
+                val remote = "/data/local/tmp/tvremote-shot.png"
+                client.shell("screencap -p $remote")
+                val local = File(getApplication<Application>().cacheDir, "shot.png")
+                client.pull(remote, local)
+                client.shell("rm -f $remote") // other apps on the projector can read /data/local/tmp files
+                screenshot = BitmapFactory.decodeFile(local.path)?.asImageBitmap()
+            }.onFailure { status = "Gagal screenshot: ${it.message}" }
+            shooting = false
+        }
+    }
+
+    fun toggleFavorite(app: TvApp) {
+        favorites = if (app.component in favorites) favorites - app.component else favorites + app.component
+        prefs.edit().putStringSet("favorites", favorites).apply()
+    }
+
+    fun loadApps() = viewModelScope.launch(Dispatchers.IO) {
+        runCatching {
+            val leanback = client.shell("cmd package query-activities --brief -a android.intent.action.MAIN -c android.intent.category.LEANBACK_LAUNCHER")
+            val launcher = client.shell("cmd package query-activities --brief -a android.intent.action.MAIN -c android.intent.category.LAUNCHER")
+            // TV apps first: their LEANBACK activity is the one that opens properly on a projector.
+            val components = (parseComponents(leanback) + parseComponents(launcher)).distinctBy { it.substringBefore('/') }
+            apps = components.map(::cachedApp).sortedBy { it.label.lowercase() }
+
+            // Labels and icons only change when an app is updated, so they are fetched once and then served from disk.
+            val missing = components.filter { labelCache.getString(it, null) == null || !iconFile(it).exists() }
+            if (missing.isNotEmpty()) {
+                saveAppInfo(client.appInfo(missing))
+                apps = components.map(::cachedApp).sortedBy { it.label.lowercase() }
+            }
+        }.onFailure { status = "Gagal ambil aplikasi: ${it.message}" }
+    }
+
+    private fun iconFile(component: String) = File(iconDir, component.substringBefore('/') + ".png")
+
+    private fun cachedApp(component: String): TvApp {
+        val icon = iconFile(component).takeIf { it.exists() }?.let { BitmapFactory.decodeFile(it.path)?.asImageBitmap() }
+        return TvApp(component, labelCache.getString(component, null) ?: guessLabel(component), icon)
+    }
+
+    private fun saveAppInfo(output: String) {
+        val edit = labelCache.edit()
+        output.lines().forEach { line ->
+            val parts = line.trim().split('\t')
+            if (parts.size != 3) return@forEach
+            val (component, label, png) = parts
+            runCatching { iconFile(component).writeBytes(Base64.decode(png, Base64.DEFAULT)) }
+            edit.putString(component, label)
+        }
+        edit.apply()
+    }
+
+    private var lastCpu: Pair<Long, Long>? = null
+
+    /** One sample: CPU from the /proc/stat delta since the last call, so call it on a steady interval. */
+    fun refreshStats(withTop: Boolean) {
+        // One shell per tick: on this loaded projector each extra shell costs most of a second.
+        val topCommand = if (withTop) "; echo $TOP_MARKER; top -b -d 1 -n 2 -m 6 -q -o %CPU,RES,NAME -s 1" else ""
+        val out = client.shell("head -1 /proc/stat; grep -E 'MemTotal|MemAvailable' /proc/meminfo; nproc$topCommand")
+        val lines = out.substringBefore(TOP_MARKER).lines()
+        val cpu = lines[0].trim().split(Regex("\\s+")).drop(1).map { it.toLong() }
+        val total = cpu.sum()
+        val idle = cpu[3] + cpu[4]
+        val cpuPercent = lastCpu?.let { (t0, i0) ->
+            val dt = total - t0
+            if (dt > 0) (100 * (1 - (idle - i0).toDouble() / dt)).toInt() else 0
+        } ?: stats?.cpuPercent ?: 0
+        lastCpu = total to idle
+        fun kb(key: String) = lines.first { it.startsWith(key) }.filter(Char::isDigit).toLong()
+        val memTotal = kb("MemTotal") / 1024
+        val memAvail = kb("MemAvailable") / 1024
+        val cores = lines.lastOrNull { it.isNotBlank() }?.trim()?.toIntOrNull() ?: 1
+        val top = if (withTop) parseTop(out.substringAfter(TOP_MARKER, ""), cores) else stats?.top.orEmpty()
+        stats = Stats(cpuPercent, memTotal - memAvail, memTotal, top)
+    }
+
+    private fun shell(command: String) = viewModelScope.launch(Dispatchers.IO) {
+        runCatching { client.shell(command) }.onFailure { status = "Gagal: ${it.message}" }
+    }
+
+    override fun onCleared() = client.close()
+}
+
+private val componentLine = Regex("^\\s+([\\w.]+/[\\w.$]+)\\s*$")
+
+// Picks the playing session, else a paused one. A description looks like "Title, Subtitle, Description".
+private fun parseNowPlaying(output: String): NowPlaying? {
+    val sessions = mutableListOf<Pair<Int, String>>()
+    var state = 0
+    output.lines().map { it.trim() }.forEach { line ->
+        when {
+            line.startsWith("package=") -> state = 0
+            line.startsWith("state=PlaybackState") -> state = Regex("state=(\\d+)").find(line)?.groupValues?.get(1)?.toInt() ?: 0
+            line.startsWith("metadata:") && "description=" in line -> {
+                val description = line.substringAfter("description=")
+                if (description != "null") sessions += state to description
+            }
+        }
+    }
+    val (s, description) = sessions.firstOrNull { it.first == 3 } ?: sessions.firstOrNull { it.first == 2 } ?: return null
+    val parts = description.removeSuffix(", null").split(", ", limit = 2).map { if (it == "null") "" else it }
+    return NowPlaying(parts[0], parts.getOrElse(1) { "" }.removeSuffix(", null").replace(Regex("\\s+"), " "), s == 3)
+}
+
+private fun parseComponents(output: String) = output.lines().mapNotNull { componentLine.find(it)?.groupValues?.get(1) }
+
+// top prints two samples; the second one holds the real 1 s CPU deltas. %CPU is per core, so divide by core count.
+private fun parseTop(output: String, cores: Int): List<ProcessStat> =
+    output.lines().filter { it.isNotBlank() }.takeLast(6).mapNotNull { line ->
+        val parts = line.trim().split(Regex("\\s+"), limit = 3)
+        val cpu = parts.getOrNull(0)?.toDoubleOrNull() ?: return@mapNotNull null
+        ProcessStat(cpu / cores, parts.getOrElse(1) { "" }, parts.getOrElse(2) { "" })
+    }.filter { it.cpuPercent > 0 }.take(5)
