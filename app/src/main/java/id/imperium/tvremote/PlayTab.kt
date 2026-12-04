@@ -195,13 +195,14 @@ private fun VolumeCard(vm: RemoteViewModel) {
     // Local slider value while dragging; the projector is set once on release.
     var dragging by remember { mutableStateOf(false) }
     var value by remember { mutableFloatStateOf(0f) }
+    var typing by remember { mutableStateOf(false) }
     val shown = if (dragging) value else (vm.volume ?: 0).toFloat()
     Card {
         Row(verticalAlignment = Alignment.CenterVertically) {
             Icon(Icons.AutoMirrored.Filled.VolumeUp, contentDescription = null, tint = TextDim)
             Spacer(Modifier.width(8.dp))
             Text("Volume", color = TextDim, fontSize = 14.sp, modifier = Modifier.weight(1f))
-            Text(if (vm.volume == null) "-" else shown.toInt().toString(), color = Color.White, fontSize = 22.sp, fontWeight = FontWeight.SemiBold)
+            EditableNumber(if (vm.volume == null) "-" else shown.toInt().toString(), vm.volume != null) { typing = true }
         }
         Slider(
             value = shown,
@@ -213,6 +214,7 @@ private fun VolumeCard(vm: RemoteViewModel) {
         )
         Text("Tombol volume HP juga mengatur volume proyektor.", color = TextDim, fontSize = 12.sp)
     }
+    if (typing) NumberInput("Volume", shown.toInt(), vm.volumeMax, onDismiss = { typing = false }) { vm.setVolume(it); typing = false }
 }
 
 @Composable

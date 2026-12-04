@@ -224,15 +224,7 @@ private fun BrightnessCard(vm: RemoteViewModel) {
     Card {
         Row(verticalAlignment = Alignment.CenterVertically) {
             Text("Brightness lampu", color = TextDim, fontSize = 14.sp, modifier = Modifier.weight(1f))
-            Text(
-                if (vm.brightness == null) "-" else shown.toInt().toString(),
-                color = Color.White, fontSize = 22.sp, fontWeight = FontWeight.SemiBold,
-                modifier = Modifier
-                    .clip(RoundedCornerShape(8.dp))
-                    .clickable(enabled = vm.brightness != null, onClickLabel = "Ketik nilai") { typing = true }
-                    .background(SurfaceHigh)
-                    .padding(horizontal = 10.dp, vertical = 2.dp),
-            )
+            EditableNumber(if (vm.brightness == null) "-" else shown.toInt().toString(), vm.brightness != null) { typing = true }
         }
         // Sent while dragging: the socket write is instant, so the lamp follows the finger.
         Slider(
@@ -248,25 +240,36 @@ private fun BrightnessCard(vm: RemoteViewModel) {
             colors = SliderDefaults.colors(thumbColor = Accent, activeTrackColor = Accent),
         )
     }
-    if (typing) BrightnessInput(shown.toInt(), onDismiss = { typing = false }) { vm.setBrightness(it); typing = false }
+    if (typing) NumberInput("Brightness lampu", shown.toInt(), 100, onDismiss = { typing = false }) { vm.setBrightness(it); typing = false }
 }
 
+/** A slider's value that opens [NumberInput] when tapped. */
 @Composable
-private fun BrightnessInput(current: Int, onDismiss: () -> Unit, onSet: (Int) -> Unit) {
+fun EditableNumber(text: String, enabled: Boolean, onClick: () -> Unit) = Text(
+    text, color = Color.White, fontSize = 22.sp, fontWeight = FontWeight.SemiBold,
+    modifier = Modifier
+        .clip(RoundedCornerShape(8.dp))
+        .clickable(enabled = enabled, onClickLabel = "Ketik nilai", onClick = onClick)
+        .background(SurfaceHigh)
+        .padding(horizontal = 10.dp, vertical = 2.dp),
+)
+
+@Composable
+fun NumberInput(title: String, current: Int, max: Int, onDismiss: () -> Unit, onSet: (Int) -> Unit) {
     var text by remember { mutableStateOf(TextFieldValue(current.toString(), TextRange(0, current.toString().length))) }
     val focus = remember { FocusRequester() }
     LaunchedEffect(Unit) { focus.requestFocus() }
     // Out-of-range input snaps to the nearest end instead of being rejected.
-    val submit = { text.text.toIntOrNull()?.let { onSet(it.coerceIn(0, 100)) } ?: onDismiss() }
+    val submit = { text.text.toIntOrNull()?.let { onSet(it.coerceIn(0, max)) } ?: onDismiss() }
     AlertDialog(
         onDismissRequest = onDismiss,
-        title = { Text("Brightness lampu") },
+        title = { Text(title) },
         text = {
             OutlinedTextField(
                 value = text,
                 onValueChange = { next -> if (next.text.length <= 4 && next.text.all { it.isDigit() || it == '-' }) text = next },
                 singleLine = true,
-                supportingText = { Text("0 sampai 100") },
+                supportingText = { Text("0 sampai $max") },
                 keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Number, imeAction = ImeAction.Done),
                 keyboardActions = KeyboardActions(onDone = { submit() }),
                 modifier = Modifier.focusRequester(focus),

@@ -22,13 +22,20 @@ jobs:
       # gradle.properties pins a JDK path that only exists on the dev machine.
       - run: sed -i '/^org.gradle.java.home=/d' gradle.properties
       # Same debug key as the dev machine, so CI builds install over local builds and over each other.
+      # Its passwords are the Android SDK defaults; the keystore file itself is the secret.
       - env:
           KEYSTORE: ${{ secrets.DEBUG_KEYSTORE }}
-        run: '[ -n "$KEYSTORE" ] && mkdir -p ~/.android && echo "$KEYSTORE" | base64 -d > ~/.android/debug.keystore || true'
-      - if: "!startsWith(github.ref, 'refs/tags/')"
-        run: ./gradlew assembleRelease
-      - if: startsWith(github.ref, 'refs/tags/')
-        run: ./gradlew assembleRelease -PversionName=${GITHUB_REF_NAME#v} -PversionCode=$GITHUB_RUN_NUMBER
+        run: |
+          echo "$KEYSTORE" | base64 -d > "$RUNNER_TEMP/debug.keystore"
+          keytool -list -v -keystore "$RUNNER_TEMP/debug.keystore" -storepass android | grep SHA1
+      - run: |
+          VERSION=""
+          if [[ "$GITHUB_REF" == refs/tags/* ]]; then VERSION="-PversionName=${GITHUB_REF_NAME#v} -PversionCode=$GITHUB_RUN_NUMBER"; fi
+          ./gradlew assembleRelease $VERSION \
+            -Pandroid.injected.signing.store.file="$RUNNER_TEMP/debug.keystore" \
+            -Pandroid.injected.signing.store.password=android \
+            -Pandroid.injected.signing.key.alias=androiddebugkey \
+            -Pandroid.injected.signing.key.password=android
       - uses: actions/upload-artifact@v4
         with:
           name: tv-remote-apk
