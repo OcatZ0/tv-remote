@@ -77,7 +77,7 @@ fun PerformanceTab(vm: RemoteViewModel) {
         if (!vm.connected) return@LaunchedEffect
         lifecycle.repeatOnLifecycle(Lifecycle.State.STARTED) {
             vm.refreshBrightness()
-            withContext(Dispatchers.IO) { runCatching { vm.refreshSleep() } }
+            withContext(Dispatchers.IO) { runCatching { vm.refreshSleep() }; runCatching { vm.refreshRotation() } }
             var tick = 0
             while (true) {
                 withContext(Dispatchers.IO) { runCatching { vm.refreshStats(withTop = tick % 3 == 0) } }
@@ -101,6 +101,7 @@ private fun SystemCards(vm: RemoteViewModel) {
     val s = vm.stats
     BrightnessCard(vm)
     SleepCard(vm)
+    RotationCard(vm)
     ScreenshotCard(vm)
     if (s == null) {
         Text("Membaca data...", color = TextDim)
@@ -299,6 +300,23 @@ private fun SleepCard(vm: RemoteViewModel) {
     }
 }
 
+// 90 and 270 only turn the picture sideways on this landscape-only projector, so they are left out.
+private val ROTATIONS = listOf(0 to "Normal", 180 to "Terbalik (plafon)")
+
+@Composable
+private fun RotationCard(vm: RemoteViewModel) {
+    Card {
+        Text("Rotasi layar", color = TextDim, fontSize = 14.sp)
+        Spacer(Modifier.height(8.dp))
+        Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+            ROTATIONS.forEach { (degrees, label) ->
+                val selected = vm.rotation == degrees
+                Chip(label, if (selected) Accent else SurfaceHigh, if (selected) OnAccent else Color.White) { vm.setRotation(degrees) }
+            }
+        }
+    }
+}
+
 @Composable
 private fun ScreenshotCard(vm: RemoteViewModel) {
     var enlarged by remember { mutableStateOf(false) }
@@ -337,8 +355,8 @@ private fun ScreenshotCard(vm: RemoteViewModel) {
 }
 
 @Composable
-private fun Chip(label: String, color: Color = SurfaceHigh, onClick: () -> Unit) {
+private fun Chip(label: String, color: Color = SurfaceHigh, textColor: Color = Color.White, onClick: () -> Unit) {
     Box(
         Modifier.clip(RoundedCornerShape(12.dp)).background(color).clickable(onClick = onClick).padding(horizontal = 14.dp, vertical = 8.dp),
-    ) { Text(label, color = Color.White, fontSize = 13.sp) }
+    ) { Text(label, color = textColor, fontSize = 13.sp) }
 }

@@ -63,6 +63,7 @@ class RemoteViewModel(app: Application) : AndroidViewModel(app) {
     var playbackMode by mutableStateOf<Int?>(null)
     var brightness by mutableStateOf<Int?>(null)
     var sleepUntil by mutableStateOf<Long?>(null)
+    var rotation by mutableStateOf<Int?>(null)
     var screenshot by mutableStateOf<ImageBitmap?>(null)
     var shooting by mutableStateOf(false)
     var searchResults by mutableStateOf<List<Video>>(emptyList())
@@ -200,6 +201,18 @@ class RemoteViewModel(app: Application) : AndroidViewModel(app) {
     fun setBrightness(value: Int) {
         brightness = value
         client.setBrightness(value)
+    }
+
+    /** Blocking. Degrees, as the window manager reports them. */
+    fun refreshRotation() {
+        val out = client.shell("dumpsys window displays | grep -m1 -o 'mRotation=ROTATION_[0-9]*'")
+        rotation = Regex("ROTATION_(\\d+)").find(out)?.groupValues?.get(1)?.toInt()
+    }
+
+    // Always locked: switching back to "free" left the projector stuck at the previous rotation.
+    fun setRotation(degrees: Int) {
+        rotation = degrees
+        shell("wm user-rotation lock ${degrees / 90}")
     }
 
     /** Blocking. The timer lives on the projector, so it still fires when the phone is gone. */
