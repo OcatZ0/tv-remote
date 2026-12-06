@@ -96,11 +96,12 @@ class MainActivity : ComponentActivity() {
         handleShare(intent)
     }
 
-    // "Share" from the YouTube app sends the video link as text.
+    // "Share" from the YouTube or Spotify app sends the link as text.
     private fun handleShare(intent: Intent?) {
         if (intent?.action != Intent.ACTION_SEND) return
         val text = intent.getStringExtra(Intent.EXTRA_TEXT) ?: return
         vm.tab = Tab.Play.ordinal
+        if (Spotify.linkIn(text)) return vm.playSpotify(text)
         val id = YouTube.videoIdIn(text)
         if (id != null) vm.playVideo(id) else vm.search(text)
     }

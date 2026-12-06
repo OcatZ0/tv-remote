@@ -13,7 +13,12 @@ import androidx.compose.runtime.setValue
 import androidx.lifecycle.AndroidViewModel
 import androidx.lifecycle.viewModelScope
 import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.async
+import kotlinx.coroutines.awaitAll
+import kotlinx.coroutines.coroutineScope
 import kotlinx.coroutines.launch
+import kotlinx.coroutines.withContext
+import java.util.concurrent.atomic.AtomicInteger
 import java.io.File
 
 data class TvApp(val component: String, val label: String = guessLabel(component), val icon: ImageBitmap? = null) {
@@ -37,6 +42,10 @@ private const val PLAYBACK_MODE_INDEX = 51 // PlayerData.mPlaybackMode in SmartT
 private const val TIMER_END = "/data/local/tmp/tvremote-timer.end"
 private const val TOP_MARKER = "==top=="
 private val VIDEO_ID = Regex("[\\w-]{11}")
+private val PLAYLIST_ID = Regex("[\\w-]+")
+private const val SEARCH_PARALLEL = 6
+private const val MODE_REPEAT_ONE = 3
+private const val MODE_SHUFFLE = 4
 private const val POWER_OFF = "reboot -p || su 0 reboot -p"
 
 data class ProcessStat(val cpuPercent: Double, val memory: String, val name: String)
@@ -69,6 +78,7 @@ class RemoteViewModel(app: Application) : AndroidViewModel(app) {
     var searchResults by mutableStateOf<List<Video>>(emptyList())
     var searching by mutableStateOf(false)
     private var pendingVideo: String? = null
+    private var pendingList: String? = null
     var lastSent by mutableStateOf<Video?>(null)
         private set
 
@@ -93,7 +103,7 @@ class RemoteViewModel(app: Application) : AndroidViewModel(app) {
                 client.connect(host, port)
                 connected = true
                 status = "Terhubung"
-                pendingVideo?.let { pendingVideo = null; playVideo(it) }
+                pendingVideo?.let { pendingVideo = null; playVideo(it, list = pendingList) }
             } catch (e: Exception) {
                 connected = false
                 status = "Gagal: ${e.message ?: e.javaClass.simpleName}"
@@ -131,17 +141,58 @@ class RemoteViewModel(app: Application) : AndroidViewModel(app) {
     fun powerOff() = shell(POWER_OFF)
 
     /** Shared links arrive before the connection may be up, so the video waits for it. */
-    fun playVideo(id: String, video: Video? = null) {
+    fun playVideo(id: String, video: Video? = null, list: String? = null) {
         // The id ends up inside a shell command on the projector, and search ids come straight from a scraped page.
-        if (!id.matches(VIDEO_ID)) return
+        if (!id.matches(VIDEO_ID) || (list != null && !list.matches(PLAYLIST_ID))) return
         lastSent = video
         if (video == null) viewModelScope.launch(Dispatchers.IO) { YouTube.info(id)?.let { if (lastSent == null) lastSent = it } }
         if (!connected) {
             pendingVideo = id
+            pendingList = list
             connect()
             return
         }
-        shell("am start -a android.intent.action.VIEW -d 'https://www.youtube.com/watch?v=$id' $SMARTTUBE")
+        val playlist = if (list == null) "" else "&list=$list"
+        shell("am start -a android.intent.action.VIEW -d 'https://www.youtube.com/watch?v=$id$playlist' $SMARTTUBE")
+    }
+
+    /** A Spotify track, album or playlist, found song by song on YouTube and sent as one queue SmartTube plays by itself. */
+    fun playSpotify(text: String) {
+        if (searching) return
+        searching = true
+        status = "Membaca link Spotify..."
+        viewModelScope.launch(Dispatchers.IO) {
+            runCatching {
+                val (name, tracks) = Spotify.tracks(text)
+                // The queue is fixed once sent, so shuffle mode is applied here; it also picks 50 from anywhere in a long playlist.
+                if (playbackMode == null) runCatching { refreshPlaybackMode() }
+                val wanted = (if (playbackMode == MODE_SHUFFLE) tracks.shuffled() else tracks).take(MAX_QUEUE)
+                check(wanted.isNotEmpty()) { "tidak ada lagu di link itu" }
+                val found = AtomicInteger()
+                // A few searches at a time: each one downloads a full YouTube results page.
+                val videos = wanted.chunked(SEARCH_PARALLEL).flatMap { chunk ->
+                    coroutineScope {
+                        chunk.map { track ->
+                            async {
+                                // One retry: with several searches at once YouTube now and then answers one without results.
+                                val query = "${track.artists} ${track.title}"
+                                (runCatching { YouTube.search(query).firstOrNull() }.getOrNull() ?: runCatching { YouTube.search(query).firstOrNull() }.getOrNull())
+                                    .also { status = "Mencari di YouTube ${found.incrementAndGet()}/${wanted.size}" }
+                            }
+                        }.awaitAll()
+                    }
+                }.filterNotNull()
+                check(videos.isNotEmpty()) { "lagunya tidak ketemu di YouTube" }
+                val list = if (videos.size > 1) YouTube.queue(videos.map { it.id }) else null
+                withContext(Dispatchers.Main) { playVideo(videos[0].id, videos[0], list) }
+                status = when {
+                    list == null && videos.size > 1 -> "Antrian gagal dibuat, memutar lagu pertama saja"
+                    videos.size > 1 && playbackMode == MODE_REPEAT_ONE -> "Memutar $name, mode Ulang 1 lagu masih aktif"
+                    else -> "Memutar $name (${videos.size} lagu)"
+                }
+            }.onFailure { status = "Gagal Spotify: ${it.message ?: it.javaClass.simpleName}" }
+            searching = false
+        }
     }
 
     fun search(query: String) {

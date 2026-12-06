@@ -14,6 +14,9 @@ data class Video(val id: String, val title: String, val channel: String, val dur
 
 // Search runs on the phone against the YouTube results page, so the projector only receives the final video id.
 // shortcut: scrapes ytInitialData from the HTML, breaks if YouTube changes that page; then switch to the Data API.
+const val MAX_QUEUE = 50
+private const val USER_AGENT = "Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/130.0 Safari/537.36"
+
 object YouTube {
     // ~230 KB per decoded thumbnail, so only the latest few searches stay in memory.
     private val thumbs = LruCache<String, ImageBitmap>(60)
@@ -64,9 +67,23 @@ object YouTube {
 
     private fun get(url: String): String = download(url).toString(Charsets.UTF_8)
 
+    /** Blocking. A temporary YouTube playlist that plays [ids] in order (YouTube takes up to 50), or null. */
+    fun queue(ids: List<String>): String? {
+        val c = URL("https://www.youtube.com/watch_videos?video_ids=" + ids.take(MAX_QUEUE).joinToString(",")).openConnection() as HttpURLConnection
+        c.instanceFollowRedirects = false
+        c.setRequestProperty("User-Agent", USER_AGENT)
+        c.connectTimeout = 8000
+        c.readTimeout = 10000
+        return try {
+            Regex("[?&]list=([\\w-]+)").find(c.getHeaderField("Location") ?: "")?.groupValues?.get(1)
+        } finally {
+            c.disconnect()
+        }
+    }
+
     fun download(url: String): ByteArray {
         val c = URL(url).openConnection() as HttpURLConnection
-        c.setRequestProperty("User-Agent", "Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/130.0 Safari/537.36")
+        c.setRequestProperty("User-Agent", USER_AGENT)
         c.setRequestProperty("Accept-Language", "id,en;q=0.8")
         c.connectTimeout = 8000
         c.readTimeout = 10000
