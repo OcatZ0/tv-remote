@@ -23,6 +23,9 @@ import android.view.KeyEvent
 import androidx.compose.foundation.background
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
+import androidx.compose.foundation.layout.BoxWithConstraints
+import androidx.compose.foundation.layout.fillMaxHeight
+import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
@@ -78,9 +81,11 @@ import androidx.compose.ui.graphics.Shape
 import androidx.compose.ui.graphics.vector.ImageVector
 import androidx.compose.ui.input.pointer.pointerInput
 import androidx.compose.ui.input.pointer.positionChange
+import androidx.compose.ui.platform.LocalConfiguration
 import androidx.compose.ui.platform.LocalView
 import androidx.compose.ui.text.TextRange
 import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.text.input.ImeAction
 import androidx.compose.ui.text.input.TextFieldValue
 import androidx.compose.ui.unit.Dp
@@ -95,6 +100,10 @@ fun RemoteTab(vm: RemoteViewModel) {
     var keyboard by remember { mutableStateOf(false) }
     var confirmPower by remember { mutableStateOf(false) }
     var touchpad by remember { mutableStateOf(false) }
+    // Short phones get smaller keys so the pad in the middle keeps a usable size.
+    val compact = LocalConfiguration.current.screenHeightDp < COMPACT_HEIGHT_DP
+    val keySize = if (compact) 60.dp else 72.dp
+    val rowGap = if (compact) 10.dp else 14.dp
 
     Column(
         Modifier.fillMaxSize().padding(horizontal = 24.dp, vertical = 12.dp),
@@ -108,25 +117,26 @@ fun RemoteTab(vm: RemoteViewModel) {
         }
 
 
-        Spacer(Modifier.weight(1f))
-        if (touchpad) Touchpad(vm) else DPad(vm)
-        Spacer(Modifier.weight(1f))
+        // Takes whatever height the key rows leave, so short screens shrink the pad instead of overlapping the keys.
+        BoxWithConstraints(Modifier.weight(1f).fillMaxWidth().padding(vertical = 12.dp), contentAlignment = Alignment.Center) {
+            if (touchpad) Touchpad(vm) else DPad(vm, minOf(DPAD_SIZE, maxWidth, maxHeight))
+        }
 
         Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceBetween) {
-            RemoteKey(vm, KeyEvent.KEYCODE_BACK, Icons.AutoMirrored.Filled.ArrowBack, "Back")
-            RemoteKey(vm, KeyEvent.KEYCODE_HOME, Icons.Filled.Home, "Home")
-            RemoteKey(vm, KeyEvent.KEYCODE_VOLUME_MUTE, Icons.AutoMirrored.Filled.VolumeOff, "Mute")
+            RemoteKey(vm, KeyEvent.KEYCODE_BACK, Icons.AutoMirrored.Filled.ArrowBack, "Back", size = keySize)
+            RemoteKey(vm, KeyEvent.KEYCODE_HOME, Icons.Filled.Home, "Home", size = keySize)
+            RemoteKey(vm, KeyEvent.KEYCODE_VOLUME_MUTE, Icons.AutoMirrored.Filled.VolumeOff, "Mute", size = keySize)
         }
-        Spacer(Modifier.height(14.dp))
+        Spacer(Modifier.height(rowGap))
         Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceBetween) {
-            RemoteKey(vm, KeyEvent.KEYCODE_MEDIA_REWIND, Icons.Filled.FastRewind, "Mundur")
-            RemoteKey(vm, KeyEvent.KEYCODE_MEDIA_PLAY_PAUSE, Icons.Filled.PlayArrow, "Play/Pause")
-            RemoteKey(vm, KeyEvent.KEYCODE_MEDIA_FAST_FORWARD, Icons.Filled.FastForward, "Maju")
+            RemoteKey(vm, KeyEvent.KEYCODE_MEDIA_REWIND, Icons.Filled.FastRewind, "Mundur", size = keySize)
+            RemoteKey(vm, KeyEvent.KEYCODE_MEDIA_PLAY_PAUSE, Icons.Filled.PlayArrow, "Play/Pause", size = keySize)
+            RemoteKey(vm, KeyEvent.KEYCODE_MEDIA_FAST_FORWARD, Icons.Filled.FastForward, "Maju", size = keySize)
         }
-        Spacer(Modifier.height(14.dp))
+        Spacer(Modifier.height(rowGap))
         Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(14.dp)) {
-            RemoteKey(vm, KeyEvent.KEYCODE_VOLUME_DOWN, Icons.AutoMirrored.Filled.VolumeDown, "Volume turun", Modifier.weight(1f), RoundedCornerShape(20.dp))
-            RemoteKey(vm, KeyEvent.KEYCODE_VOLUME_UP, Icons.AutoMirrored.Filled.VolumeUp, "Volume naik", Modifier.weight(1f), RoundedCornerShape(20.dp))
+            RemoteKey(vm, KeyEvent.KEYCODE_VOLUME_DOWN, Icons.AutoMirrored.Filled.VolumeDown, "Volume turun", Modifier.weight(1f), RoundedCornerShape(20.dp), keySize)
+            RemoteKey(vm, KeyEvent.KEYCODE_VOLUME_UP, Icons.AutoMirrored.Filled.VolumeUp, "Volume naik", Modifier.weight(1f), RoundedCornerShape(20.dp), keySize)
         }
     }
 
@@ -155,6 +165,7 @@ fun RemoteTab(vm: RemoteViewModel) {
 private const val RING_INNER = 0.47f
 private const val WEDGE_GAP_DEGREES = 3f
 private val DPAD_SIZE = 288.dp
+private const val COMPACT_HEIGHT_DP = 760
 private val DIRECTIONS = listOf(
     Triple(KeyEvent.KEYCODE_DPAD_UP, -90f, Icons.Filled.KeyboardArrowUp),
     Triple(KeyEvent.KEYCODE_DPAD_RIGHT, 0f, Icons.Filled.KeyboardArrowRight),
@@ -163,7 +174,7 @@ private val DIRECTIONS = listOf(
 )
 
 @Composable
-private fun DPad(vm: RemoteViewModel) {
+private fun DPad(vm: RemoteViewModel, diameter: Dp) {
     val view = LocalView.current
     val scope = rememberCoroutineScope()
     var pressedKey by remember { mutableStateOf<Int?>(null) }
@@ -171,7 +182,7 @@ private fun DPad(vm: RemoteViewModel) {
     // The whole ring is the touch target, split by angle, so a thumb landing near a corner still hits a direction.
     Box(
         Modifier
-            .size(DPAD_SIZE)
+            .size(diameter)
             .semantics {
                 customActions = DIRECTIONS.map { (key, _, _) -> CustomAccessibilityAction(directionLabel(key)) { vm.tap(key); true } } +
                     CustomAccessibilityAction("OK") { vm.tap(KeyEvent.KEYCODE_DPAD_CENTER); true }
@@ -206,23 +217,24 @@ private fun DPad(vm: RemoteViewModel) {
             },
         contentAlignment = Alignment.Center,
     ) {
-        val arrowRadius = DPAD_SIZE / 2 * ((1 + RING_INNER) / 2)
+        val scale = diameter / DPAD_SIZE
+        val arrowRadius = diameter / 2 * ((1 + RING_INNER) / 2)
         DIRECTIONS.forEach { (key, angle, icon) ->
             val rad = Math.toRadians(angle.toDouble())
             Icon(
                 icon, contentDescription = null,
                 tint = if (pressedKey == key) Accent else Color.White,
-                modifier = Modifier.offset(arrowRadius * kotlin.math.cos(rad).toFloat(), arrowRadius * kotlin.math.sin(rad).toFloat()).size(34.dp),
+                modifier = Modifier.offset(arrowRadius * kotlin.math.cos(rad).toFloat(), arrowRadius * kotlin.math.sin(rad).toFloat()).size(34.dp * scale),
             )
         }
         val okPressed = pressedKey == KeyEvent.KEYCODE_DPAD_CENTER
         Box(
             Modifier
-                .size(DPAD_SIZE * RING_INNER - 20.dp)
+                .size(diameter * RING_INNER - 20.dp * scale)
                 .clip(CircleShape)
                 .background(if (okPressed) lerp(Accent, Color.White, 0.25f) else Accent),
             contentAlignment = Alignment.Center,
-        ) { Text("OK", color = OnAccent, fontSize = 24.sp, fontWeight = FontWeight.Bold) }
+        ) { Text("OK", color = OnAccent, fontSize = 24.sp * scale, fontWeight = FontWeight.Bold) }
     }
 }
 
@@ -243,7 +255,8 @@ private fun Touchpad(vm: RemoteViewModel) {
     Box(
         Modifier
             .fillMaxWidth()
-            .height(280.dp)
+            .heightIn(min = 140.dp, max = 280.dp)
+            .fillMaxHeight()
             .clip(RoundedCornerShape(28.dp))
             .background(Surface)
             .pointerInput(Unit) {
@@ -292,7 +305,13 @@ private fun Touchpad(vm: RemoteViewModel) {
                 }
             },
         contentAlignment = Alignment.Center,
-    ) { Text("Geser untuk kursor, ketuk untuk klik, dua jari untuk scroll", color = TextDim, fontSize = 13.sp) }
+    ) {
+        Text(
+            "Geser untuk kursor, ketuk untuk klik, dua jari untuk scroll",
+            color = TextDim, fontSize = 13.sp, textAlign = TextAlign.Center,
+            modifier = Modifier.padding(horizontal = 28.dp),
+        )
+    }
 }
 
 @Composable
@@ -349,7 +368,7 @@ private fun RemoteKey(
     var pressed by remember { mutableStateOf(false) }
     Box(
         modifier
-            .then(if (shape == CircleShape) Modifier.size(size) else Modifier.height(64.dp))
+            .then(if (shape == CircleShape) Modifier.size(size) else Modifier.height(size - 8.dp))
             .clip(shape)
             .background(if (pressed) lerp(background, Color.White, 0.22f) else background)
             .sendsKeys(vm, view, scope, keyCode, onPressed = { pressed = it != null }) { _, _ -> keyCode },

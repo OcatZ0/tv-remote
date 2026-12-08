@@ -17,6 +17,7 @@ import androidx.compose.ui.text.input.TextFieldValue
 import androidx.compose.ui.window.Dialog
 import androidx.compose.ui.window.DialogProperties
 import android.net.Uri
+import android.widget.Toast
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.runtime.rememberCoroutineScope
@@ -140,7 +141,7 @@ private fun latestRelease(): Release {
     return Release(o.getString("tag_name").removePrefix("v"), apk?.optString("browser_download_url") ?: o.getString("html_url"))
 }
 
-private fun isNewer(latest: String, current: String): Boolean {
+internal fun isNewer(latest: String, current: String): Boolean {
     val a = latest.split('.').map { it.toIntOrNull() ?: 0 }
     val b = current.split('.').map { it.toIntOrNull() ?: 0 }
     for (i in 0 until maxOf(a.size, b.size)) {
@@ -184,7 +185,13 @@ private fun UpdateCard() {
             Spacer(Modifier.height(10.dp))
             Row(verticalAlignment = Alignment.CenterVertically) {
                 Text("Versi ${release.version} tersedia", color = Accent, fontSize = 14.sp, modifier = Modifier.weight(1f))
-                Chip("Download") { context.startActivity(Intent(Intent.ACTION_VIEW, Uri.parse(release.url))) }
+                Chip("Download") {
+                    try {
+                        context.startActivity(Intent(Intent.ACTION_VIEW, Uri.parse(release.url)))
+                    } catch (e: android.content.ActivityNotFoundException) {
+                        Toast.makeText(context, "Tidak ada browser untuk membuka link", Toast.LENGTH_SHORT).show()
+                    }
+                }
             }
         }
         message?.let {

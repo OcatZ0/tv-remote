@@ -81,6 +81,9 @@ public final class Server {
 
     private static void serve(LocalSocket client) {
         try (LocalSocket s = client) {
+            // only adbd (shell, or root on rooted builds) may drive input; other apps on the projector could reach this socket too
+            int uid = s.getPeerCredentials().getUid();
+            if (uid != 2000 && uid != 0) return;
             DataInputStream in = new DataInputStream(s.getInputStream());
             OutputStream out = s.getOutputStream();
             out.write(VERSION); // hello: adbd accepts a localabstract open even with no listener, so the client waits for this byte

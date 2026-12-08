@@ -21,9 +21,7 @@ import kotlinx.coroutines.withContext
 import java.util.concurrent.atomic.AtomicInteger
 import java.io.File
 
-data class TvApp(val component: String, val label: String = guessLabel(component), val icon: ImageBitmap? = null) {
-    val packageName get() = component.substringBefore('/')
-}
+data class TvApp(val component: String, val label: String = guessLabel(component), val icon: ImageBitmap? = null)
 
 // Placeholder until the real label arrives from the projector.
 private fun guessLabel(component: String): String {
@@ -79,11 +77,19 @@ class RemoteViewModel(app: Application) : AndroidViewModel(app) {
     var searching by mutableStateOf(false)
     private var pendingVideo: String? = null
     private var pendingList: String? = null
+    private var latencyShownAt = 0L
     var lastSent by mutableStateOf<Video?>(null)
         private set
 
     val client = RemoteClient(app.filesDir) { app.assets.open("tvremote-server.jar").use { it.readBytes() } }.apply {
-        onLatency = { latency = it }
+        // Every mouse move is acked, so showing each one would redraw the status bar ~120 times a second.
+        onLatency = {
+            val now = android.os.SystemClock.uptimeMillis()
+            if (now - latencyShownAt >= 500) {
+                latencyShownAt = now
+                latency = it
+            }
+        }
         onDisconnect = {
             connected = false
             status = "Terputus: ${it.message ?: it.javaClass.simpleName}"
@@ -106,6 +112,9 @@ class RemoteViewModel(app: Application) : AndroidViewModel(app) {
                 pendingVideo?.let { pendingVideo = null; playVideo(it, list = pendingList) }
             } catch (e: Exception) {
                 connected = false
+                // A link shared while the projector was off must not start playing at some later connect.
+                pendingVideo = null
+                pendingList = null
                 status = "Gagal: ${e.message ?: e.javaClass.simpleName}"
             }
             busy = false
@@ -158,7 +167,10 @@ class RemoteViewModel(app: Application) : AndroidViewModel(app) {
 
     /** A Spotify track, album or playlist, found song by song on YouTube and sent as one queue SmartTube plays by itself. */
     fun playSpotify(text: String) {
-        if (searching) return
+        if (searching) {
+            status = "Tunggu pencarian selesai, lalu bagikan lagi"
+            return
+        }
         searching = true
         status = "Membaca link Spotify..."
         viewModelScope.launch(Dispatchers.IO) {
@@ -186,6 +198,7 @@ class RemoteViewModel(app: Application) : AndroidViewModel(app) {
                 val list = if (videos.size > 1) YouTube.queue(videos.map { it.id }) else null
                 withContext(Dispatchers.Main) { playVideo(videos[0].id, videos[0], list) }
                 status = when {
+                    !connected -> "Menunggu proyektor terhubung untuk memutar $name"
                     list == null && videos.size > 1 -> "Antrian gagal dibuat, memutar lagu pertama saja"
                     videos.size > 1 && playbackMode == MODE_REPEAT_ONE -> "Memutar $name, mode Ulang 1 lagu masih aktif"
                     else -> "Memutar $name (${videos.size} lagu)"
@@ -236,7 +249,8 @@ class RemoteViewModel(app: Application) : AndroidViewModel(app) {
         runCatching {
             client.shell("am force-stop $SMARTTUBE")
             val fields = client.shell("su 0 cat $PLAYER_DATA").split(PLAYER_FIELD).toMutableList()
-            check(fields.size > PLAYBACK_MODE_INDEX) { "format pengaturan SmartTube tidak dikenal" }
+            // A small number at the index is the only sign it is still the playback mode after a SmartTube update.
+            check(fields.getOrNull(PLAYBACK_MODE_INDEX)?.trim()?.toIntOrNull() in 0..9) { "format pengaturan SmartTube tidak dikenal" }
             fields[PLAYBACK_MODE_INDEX] = mode.toString()
             val tmp = File(getApplication<Application>().cacheDir, "video_player_data").apply { writeText(fields.joinToString(PLAYER_FIELD)) }
             client.push(tmp, "/data/local/tmp/tvremote-vpd")
@@ -376,7 +390,7 @@ class RemoteViewModel(app: Application) : AndroidViewModel(app) {
 private val componentLine = Regex("^\\s+([\\w.]+/[\\w.$]+)\\s*$")
 
 // Picks the playing session, else a paused one. A description looks like "Title, Subtitle, Description".
-private fun parseNowPlaying(output: String): NowPlaying? {
+internal fun parseNowPlaying(output: String): NowPlaying? {
     val sessions = mutableListOf<Pair<Int, String>>()
     var state = 0
     output.lines().map { it.trim() }.forEach { line ->
@@ -397,7 +411,7 @@ private fun parseNowPlaying(output: String): NowPlaying? {
 private fun parseComponents(output: String) = output.lines().mapNotNull { componentLine.find(it)?.groupValues?.get(1) }
 
 // top prints two samples; the second one holds the real 1 s CPU deltas. %CPU is per core, so divide by core count.
-private fun parseTop(output: String, cores: Int): List<ProcessStat> =
+internal fun parseTop(output: String, cores: Int): List<ProcessStat> =
     output.lines().filter { it.isNotBlank() }.takeLast(6).mapNotNull { line ->
         val parts = line.trim().split(Regex("\\s+"), limit = 3)
         val cpu = parts.getOrNull(0)?.toDoubleOrNull() ?: return@mapNotNull null

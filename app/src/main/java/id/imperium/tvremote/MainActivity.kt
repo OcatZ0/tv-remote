@@ -13,7 +13,15 @@ import androidx.compose.material3.Button
 import androidx.compose.material3.ButtonDefaults
 import androidx.compose.ui.text.input.ImeAction
 import androidx.compose.ui.text.input.KeyboardType
-import androidx.compose.material3.NavigationBarItemDefaults
+import androidx.compose.animation.animateColorAsState
+import androidx.compose.animation.animateContentSize
+import androidx.compose.foundation.layout.navigationBarsPadding
+import androidx.compose.foundation.layout.height
+import androidx.compose.foundation.selection.selectable
+import androidx.compose.foundation.selection.selectableGroup
+import androidx.compose.ui.semantics.Role
+import androidx.compose.ui.focus.focusRequester
+import androidx.compose.ui.focus.FocusRequester
 import androidx.compose.ui.text.font.FontWeight
 import android.content.Intent
 import android.net.wifi.WifiManager
@@ -46,8 +54,6 @@ import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
 import androidx.compose.material3.MaterialTheme
-import androidx.compose.material3.NavigationBar
-import androidx.compose.material3.NavigationBarItem
 import androidx.compose.material3.OutlinedTextField
 import androidx.compose.material3.Scaffold
 import androidx.compose.material3.Text
@@ -149,25 +155,7 @@ private fun App(vm: RemoteViewModel) {
     Scaffold(
         containerColor = Background,
         topBar = { StatusBar(vm) { showConnect = true } },
-        bottomBar = {
-            NavigationBar(containerColor = Surface, tonalElevation = 0.dp) {
-                Tab.entries.forEachIndexed { i, t ->
-                    NavigationBarItem(
-                        selected = pager.targetPage == i,
-                        onClick = { scope.launch { pager.animateScrollToPage(i) } },
-                        icon = { Icon(t.icon, contentDescription = t.label) },
-                        label = { Text(t.label, fontWeight = if (pager.targetPage == i) FontWeight.SemiBold else FontWeight.Normal) },
-                        colors = NavigationBarItemDefaults.colors(
-                            selectedIconColor = OnAccent,
-                            selectedTextColor = Accent,
-                            indicatorColor = Accent,
-                            unselectedIconColor = TextDim,
-                            unselectedTextColor = TextDim,
-                        ),
-                    )
-                }
-            }
-        },
+        bottomBar = { PillNavBar(pager.targetPage) { i -> scope.launch { pager.animateScrollToPage(i) } } },
     ) { padding ->
         // Sliders and the touchpad consume their own horizontal drags, so they still work inside the pager.
         HorizontalPager(pager, Modifier.padding(padding).fillMaxSize()) { page ->
@@ -210,9 +198,60 @@ private fun StatusBar(vm: RemoteViewModel, onConnectClick: () -> Unit) {
     }
 }
 
+/** Floating capsule: the current tab widens into an amber pill with its label, the others stay icon-only. */
+@Composable
+private fun PillNavBar(selected: Int, onSelect: (Int) -> Unit) {
+    Row(
+        Modifier
+            .navigationBarsPadding()
+            .padding(horizontal = 16.dp, vertical = 10.dp)
+            .fillMaxWidth()
+            .clip(RoundedCornerShape(32.dp))
+            .background(Surface)
+            .padding(6.dp)
+            .selectableGroup(),
+        horizontalArrangement = Arrangement.SpaceBetween,
+        verticalAlignment = Alignment.CenterVertically,
+    ) {
+        Tab.entries.forEachIndexed { i, t ->
+            val active = i == selected
+            val pill by animateColorAsState(if (active) Accent else Color.Transparent, label = "pill")
+            Row(
+                Modifier
+                    .clip(RoundedCornerShape(26.dp))
+                    .background(pill)
+                    .selectable(selected = active, role = Role.Tab) { onSelect(i) }
+                    .animateContentSize()
+                    .height(48.dp)
+                    .padding(horizontal = 16.dp),
+                verticalAlignment = Alignment.CenterVertically,
+            ) {
+                Icon(t.icon, contentDescription = if (active) null else t.label, tint = if (active) OnAccent else TextDim, modifier = Modifier.size(22.dp))
+                if (active) {
+                    Spacer(Modifier.width(8.dp))
+                    Text(t.label, color = OnAccent, fontSize = 14.sp, fontWeight = FontWeight.SemiBold, maxLines = 1)
+                }
+            }
+        }
+    }
+}
+
+private const val DEFAULT_ADB_PORT = "5555"
+
+internal fun isIPv4(text: String): Boolean {
+    val parts = text.split('.')
+    return parts.size == 4 && parts.all { it.length in 1..3 && it.toIntOrNull() in 0..255 }
+}
+
 @Composable
 private fun ConnectDialog(vm: RemoteViewModel, onDismiss: () -> Unit) {
-    var address by remember { mutableStateOf(vm.address) }
+    var host by remember { mutableStateOf(vm.address.substringBefore(':')) }
+    var port by remember { mutableStateOf(vm.address.substringAfter(':', "")) }
+    val portFocus = remember { FocusRequester() }
+    val hostValid = isIPv4(host)
+    val portValid = port.isEmpty() || port.toIntOrNull() in 1..65535
+    val canConnect = !vm.busy && hostValid && portValid
+    val submit = { vm.connect("$host:${port.ifEmpty { DEFAULT_ADB_PORT }}"); onDismiss() }
     val dot = when {
         vm.connected -> Good
         vm.busy -> Accent
@@ -225,17 +264,42 @@ private fun ConnectDialog(vm: RemoteViewModel, onDismiss: () -> Unit) {
         title = { Text("Koneksi proyektor", fontWeight = FontWeight.SemiBold) },
         text = {
             Column(verticalArrangement = Arrangement.spacedBy(14.dp)) {
-                Text("Alamat ADB proyektor di Wi-Fi rumah, dalam format IP:port.", color = TextDim, fontSize = 14.sp)
-                OutlinedTextField(
-                    value = address,
-                    onValueChange = { address = it.trim() },
-                    placeholder = { Text("192.168.1.250:13111") },
-                    singleLine = true,
-                    shape = RoundedCornerShape(14.dp),
-                    keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Uri, imeAction = ImeAction.Go),
-                    keyboardActions = KeyboardActions(onGo = { vm.connect(address); onDismiss() }),
-                    modifier = Modifier.fillMaxWidth(),
-                )
+                Text("Alamat ADB proyektor di Wi-Fi rumah.", color = TextDim, fontSize = 14.sp)
+                Row(horizontalArrangement = Arrangement.spacedBy(10.dp)) {
+                    OutlinedTextField(
+                        value = host,
+                        onValueChange = { next ->
+                            // A pasted "ip:port" fills both fields; otherwise only digits and dots get in.
+                            val pastedPort = next.substringAfter(':', "").filter { it.isDigit() }.take(5)
+                            if (next.contains(':')) {
+                                port = pastedPort
+                                portFocus.requestFocus()
+                            }
+                            host = next.substringBefore(':').filter { it.isDigit() || it == '.' }.take(15)
+                        },
+                        label = { Text("IP") },
+                        placeholder = { Text("192.168.1.250") },
+                        singleLine = true,
+                        isError = host.isNotEmpty() && !hostValid,
+                        supportingText = { if (host.isNotEmpty() && !hostValid) Text("Contoh: 192.168.1.250") },
+                        shape = RoundedCornerShape(14.dp),
+                        keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Uri, imeAction = ImeAction.Next),
+                        modifier = Modifier.weight(1.8f),
+                    )
+                    OutlinedTextField(
+                        value = port,
+                        onValueChange = { next -> if (next.length <= 5 && next.all { it.isDigit() }) port = next },
+                        label = { Text("Port") },
+                        placeholder = { Text("5555") },
+                        singleLine = true,
+                        isError = !portValid,
+                        supportingText = { if (!portValid) Text("1 - 65535") },
+                        shape = RoundedCornerShape(14.dp),
+                        keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Number, imeAction = ImeAction.Go),
+                        keyboardActions = KeyboardActions(onGo = { if (canConnect) submit() }),
+                        modifier = Modifier.weight(1f).focusRequester(portFocus),
+                    )
+                }
                 Row(verticalAlignment = Alignment.CenterVertically) {
                     Box(Modifier.size(8.dp).clip(CircleShape).background(dot))
                     Spacer(Modifier.width(8.dp))
@@ -245,8 +309,8 @@ private fun ConnectDialog(vm: RemoteViewModel, onDismiss: () -> Unit) {
         },
         confirmButton = {
             Button(
-                onClick = { vm.connect(address); onDismiss() },
-                enabled = !vm.busy && address.isNotBlank(),
+                onClick = { submit() },
+                enabled = canConnect,
                 colors = ButtonDefaults.buttonColors(containerColor = Accent, contentColor = OnAccent),
             ) { Text("Hubungkan", fontWeight = FontWeight.SemiBold) }
         },

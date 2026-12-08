@@ -171,7 +171,7 @@ private fun NowPlayingCard(vm: RemoteViewModel) {
             )
             Spacer(Modifier.height(10.dp))
             if (np == null) {
-                Text("Cari lagu di bawah, atau share link YouTube ke app ini.", color = Color.White, fontSize = 16.sp)
+                Text("Cari lagu di bawah, atau share link YouTube atau Spotify ke app ini.", color = Color.White, fontSize = 16.sp)
             } else {
                 thumb?.let {
                     Image(it, contentDescription = null, contentScale = ContentScale.Crop, modifier = Modifier.fillMaxWidth().aspectRatio(16f / 9f).clip(RoundedCornerShape(16.dp)))
