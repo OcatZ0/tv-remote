@@ -34,7 +34,7 @@ import java.util.Arrays;
 //   [5][buttons u8][dx i8][dy i8][wheel i8]              one virtual mouse report: the ack byte is 1, or 0 if /dev/uhid failed
 // "icons <component>..." mode is a one-shot run that prints "component<TAB>label<TAB>base64 png" per line and exits.
 public final class Server {
-    private static final int VERSION = 6;
+    private static final int VERSION = 7;
     private static final int TEXT = 2;
     private static final int BRIGHTNESS = 3;
     private static final int GET_BRIGHTNESS = 4;
@@ -62,7 +62,14 @@ public final class Server {
             dumpIcons(Arrays.copyOfRange(args, 1, args.length));
             System.exit(0);
         }
-        inputManager = Class.forName("android.hardware.input.InputManager").getMethod("getInstance").invoke(null);
+        Class<?> managerClass;
+        try {
+            // Android 14 moved injection here; InputManager.getInstance() there needs a Context and throws.
+            managerClass = Class.forName("android.hardware.input.InputManagerGlobal");
+        } catch (ClassNotFoundException e) {
+            managerClass = Class.forName("android.hardware.input.InputManager");
+        }
+        inputManager = managerClass.getMethod("getInstance").invoke(null);
         inject = inputManager.getClass().getMethod("injectInputEvent", InputEvent.class, int.class);
         // The Hisilicon picture API takes seconds to load the first time; warm it up so a brightness read never stalls key presses.
         new Thread(() -> {

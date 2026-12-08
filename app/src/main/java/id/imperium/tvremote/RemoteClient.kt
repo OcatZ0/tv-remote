@@ -11,11 +11,12 @@ import java.util.concurrent.TimeUnit
 
 private const val SERVER_PATH = "/data/local/tmp/tvremote-server.jar"
 private const val SOCKET = "localabstract:tvremote"
-private const val SERVER_VERSION = 6 // must match Server.VERSION; a different hello means an outdated server to replace
+private const val SERVER_VERSION = 7 // must match Server.VERSION; a different hello means an outdated server to replace
 private const val TEXT = 2
 private const val BRIGHTNESS = 3
 private const val GET_BRIGHTNESS = 4
 private const val MOUSE = 5
+private const val AUTH_TIMEOUT_SECONDS = 45L
 // The Hisilicon picture API (projector lamp brightness) only links when loaded from the boot classpath.
 private const val HITV_ENV = "[ -f /system/framework/HitvShare.jar ] && export BOOTCLASSPATH=\$BOOTCLASSPATH:/system/framework/HitvShare.jar;"
 
@@ -39,6 +40,7 @@ class RemoteClient(private val filesDir: File, private val serverJar: () -> Byte
         close()
         val d = Dadb.create(host, port, keyPair())
         dadb = d
+        awaitAuth(d)
         val s = openControl(d) ?: run {
             startServer(d)
             waitForServer(d)
@@ -120,6 +122,22 @@ class RemoteClient(private val filesDir: File, private val serverJar: () -> Byte
     private fun drop(e: Throwable) {
         close()
         onDisconnect(e)
+    }
+
+    // dadb waits forever while the TV's "Allow USB debugging?" prompt is open or was declined, so give up and say why.
+    private fun awaitAuth(d: Dadb) {
+        val ex = Executors.newSingleThreadExecutor()
+        val probe = ex.submit<String> { d.shell("echo").allOutput }
+        ex.shutdown()
+        try {
+            probe.get(AUTH_TIMEOUT_SECONDS, TimeUnit.SECONDS)
+        } catch (e: java.util.concurrent.TimeoutException) {
+            close()
+            throw IOException("izin ADB belum disetujui di TV. Pilih Allow di TV, lalu hubungkan lagi")
+        } catch (e: java.util.concurrent.ExecutionException) {
+            close()
+            throw e.cause ?: e
+        }
     }
 
     private fun keyPair(): AdbKeyPair {

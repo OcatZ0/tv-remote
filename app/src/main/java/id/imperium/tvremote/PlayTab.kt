@@ -82,7 +82,7 @@ fun PlayTab(vm: RemoteViewModel) {
     LaunchedEffect(vm.connected) {
         if (!vm.connected) return@LaunchedEffect
         lifecycle.repeatOnLifecycle(Lifecycle.State.STARTED) {
-            withContext(Dispatchers.IO) { runCatching { vm.refreshPlaybackMode() } }
+            if (vm.usesSmartTube) withContext(Dispatchers.IO) { runCatching { vm.refreshPlaybackMode() } }
             var tick = 0
             while (true) {
                 // Volume only changes through this app or the physical remote, so it is read less often.
@@ -102,7 +102,7 @@ fun PlayTab(vm: RemoteViewModel) {
     ) {
         item { NowPlayingCard(vm) }
         item { VolumeCard(vm) }
-        item { ModeCard(vm) }
+        if (vm.usesSmartTube) item { ModeCard(vm) }
         item {
             OutlinedTextField(
                 value = query,

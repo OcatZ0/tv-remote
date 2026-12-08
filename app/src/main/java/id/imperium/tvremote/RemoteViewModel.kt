@@ -33,6 +33,7 @@ private fun guessLabel(component: String): String {
 data class NowPlaying(val title: String, val subtitle: String, val playing: Boolean)
 
 private const val SMARTTUBE = "org.smarttube.stable"
+private const val YOUTUBE_TV = "com.google.android.youtube.tv"
 private const val SMARTTUBE_MAIN = "$SMARTTUBE/com.liskovsoft.smartyoutubetv2.tv.ui.main.SplashActivity"
 private const val PLAYER_DATA = "/data/data/$SMARTTUBE/files/app_prefs/video_player_data"
 private const val PLAYER_FIELD = "%OB%"
@@ -44,6 +45,8 @@ private val PLAYLIST_ID = Regex("[\\w-]+")
 private const val SEARCH_PARALLEL = 6
 private const val MODE_REPEAT_ONE = 3
 private const val MODE_SHUFFLE = 4
+const val PLAYER_SMARTTUBE = "smarttube"
+const val PLAYER_YOUTUBE = "youtube"
 private const val POWER_OFF = "reboot -p || su 0 reboot -p"
 
 data class ProcessStat(val cpuPercent: Double, val memory: String, val name: String)
@@ -78,6 +81,12 @@ class RemoteViewModel(app: Application) : AndroidViewModel(app) {
     private var pendingVideo: String? = null
     private var pendingList: String? = null
     private var latencyShownAt = 0L
+    var player by mutableStateOf(prefs.getString("player", PLAYER_SMARTTUBE)!!)
+        private set
+    var hasSmartTube by mutableStateOf<Boolean?>(null)
+        private set
+    // Unknown counts as present so the HY300 setup keeps working before the check returns.
+    val usesSmartTube get() = player == PLAYER_SMARTTUBE && hasSmartTube != false
     var lastSent by mutableStateOf<Video?>(null)
         private set
 
@@ -108,6 +117,7 @@ class RemoteViewModel(app: Application) : AndroidViewModel(app) {
             try {
                 client.connect(host, port)
                 connected = true
+                hasSmartTube = runCatching { client.shell("pm path $SMARTTUBE").isNotBlank() }.getOrNull()
                 status = "Terhubung"
                 pendingVideo?.let { pendingVideo = null; playVideo(it, list = pendingList) }
             } catch (e: Exception) {
@@ -162,7 +172,15 @@ class RemoteViewModel(app: Application) : AndroidViewModel(app) {
             return
         }
         val playlist = if (list == null) "" else "&list=$list"
-        shell("am start -a android.intent.action.VIEW -d 'https://www.youtube.com/watch?v=$id$playlist' $SMARTTUBE")
+        val url = "'https://www.youtube.com/watch?v=$id$playlist'"
+        if (usesSmartTube) shell("am start -a android.intent.action.VIEW -d $url $SMARTTUBE")
+        // Google TV ranks its browser stub above YouTube for these links, so ask YouTube by name and let the TV choose only when it is missing.
+        else shell("am start -a android.intent.action.VIEW -d $url $YOUTUBE_TV 2>&1 | grep -q '^Error' && am start -a android.intent.action.VIEW -d $url")
+    }
+
+    fun choosePlayer(value: String) {
+        player = value
+        prefs.edit().putString("player", value).apply()
     }
 
     /** A Spotify track, album or playlist, found song by song on YouTube and sent as one queue SmartTube plays by itself. */
@@ -177,8 +195,8 @@ class RemoteViewModel(app: Application) : AndroidViewModel(app) {
             runCatching {
                 val (name, tracks) = Spotify.tracks(text)
                 // The queue is fixed once sent, so shuffle mode is applied here; it also picks 50 from anywhere in a long playlist.
-                if (playbackMode == null) runCatching { refreshPlaybackMode() }
-                val wanted = (if (playbackMode == MODE_SHUFFLE) tracks.shuffled() else tracks).take(MAX_QUEUE)
+                if (playbackMode == null && usesSmartTube) runCatching { refreshPlaybackMode() }
+                val wanted = (if (usesSmartTube && playbackMode == MODE_SHUFFLE) tracks.shuffled() else tracks).take(MAX_QUEUE)
                 check(wanted.isNotEmpty()) { "tidak ada lagu di link itu" }
                 val found = AtomicInteger()
                 // A few searches at a time: each one downloads a full YouTube results page.
@@ -200,7 +218,7 @@ class RemoteViewModel(app: Application) : AndroidViewModel(app) {
                 status = when {
                     !connected -> "Menunggu proyektor terhubung untuk memutar $name"
                     list == null && videos.size > 1 -> "Antrian gagal dibuat, memutar lagu pertama saja"
-                    videos.size > 1 && playbackMode == MODE_REPEAT_ONE -> "Memutar $name, mode Ulang 1 lagu masih aktif"
+                    videos.size > 1 && usesSmartTube && playbackMode == MODE_REPEAT_ONE -> "Memutar $name, mode Ulang 1 lagu masih aktif"
                     else -> "Memutar $name (${videos.size} lagu)"
                 }
             }.onFailure { status = "Gagal Spotify: ${it.message ?: it.javaClass.simpleName}" }

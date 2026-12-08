@@ -103,6 +103,7 @@ private fun SystemCards(vm: RemoteViewModel) {
     BrightnessCard(vm)
     SleepCard(vm)
     RotationCard(vm)
+    PlayerCard(vm)
     ScreenshotCard(vm)
     if (s == null) {
         Text("Membaca data...", color = TextDim)
@@ -320,6 +321,26 @@ private fun RotationCard(vm: RemoteViewModel) {
                 val selected = vm.rotation == degrees
                 Chip(label, if (selected) Accent else SurfaceHigh, if (selected) OnAccent else Color.White) { vm.setRotation(degrees) }
             }
+        }
+    }
+}
+
+private val PLAYERS = listOf(PLAYER_SMARTTUBE to "SmartTube", PLAYER_YOUTUBE to "YouTube")
+
+@Composable
+private fun PlayerCard(vm: RemoteViewModel) {
+    Card {
+        Text("Pemutar video", color = TextDim, fontSize = 14.sp)
+        Spacer(Modifier.height(8.dp))
+        Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+            PLAYERS.forEach { (value, label) ->
+                val selected = vm.player == value
+                Chip(label, if (selected) Accent else SurfaceHigh, if (selected) OnAccent else Color.White) { vm.choosePlayer(value) }
+            }
+        }
+        if (vm.player == PLAYER_SMARTTUBE && vm.hasSmartTube == false) {
+            Spacer(Modifier.height(8.dp))
+            Text("SmartTube tidak terpasang di TV ini, link dibuka di YouTube.", color = TextDim, fontSize = 12.sp)
         }
     }
 }
