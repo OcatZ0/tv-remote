@@ -1,5 +1,6 @@
 package id.imperium.tvremote
 
+import android.content.res.Resources
 import org.json.JSONObject
 
 data class SpotifyTrack(val title: String, val artists: String)
@@ -13,11 +14,11 @@ object Spotify {
     fun linkIn(text: String) = link.containsMatchIn(text) || shortLink.containsMatchIn(text)
 
     /** Blocking. The shared item's name and its tracks in order. */
-    fun tracks(text: String): Pair<String, List<SpotifyTrack>> {
+    fun tracks(text: String, res: Resources): Pair<String, List<SpotifyTrack>> {
         // A short link ends on the full open.spotify.com page, whose HTML contains its own address.
         val match = link.find(text)
             ?: shortLink.find(text)?.let { link.find(YouTube.download(it.value).toString(Charsets.UTF_8)) }
-            ?: error("Link Spotify tidak dikenali")
+            ?: error(res.getString(R.string.spotify_unrecognized))
         val (type, id) = match.destructured
         val html = YouTube.download("https://open.spotify.com/embed/$type/$id").toString(Charsets.UTF_8)
         val json = html.substringAfter("<script id=\"__NEXT_DATA__\" type=\"application/json\">").substringBefore("</script>")

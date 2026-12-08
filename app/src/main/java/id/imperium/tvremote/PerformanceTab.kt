@@ -1,5 +1,6 @@
 package id.imperium.tvremote
 
+import androidx.compose.ui.res.stringResource
 import android.content.Intent
 import androidx.compose.foundation.gestures.detectTapGestures
 import androidx.compose.foundation.text.KeyboardActions
@@ -91,7 +92,7 @@ fun PerformanceTab(vm: RemoteViewModel) {
         Modifier.fillMaxSize().verticalScroll(rememberScrollState()).padding(16.dp),
         verticalArrangement = Arrangement.spacedBy(12.dp),
     ) {
-        if (!vm.connected) Text("Hubungkan dulu ke proyektor.", color = TextDim)
+        if (!vm.connected) Text(stringResource(R.string.connect_first), color = TextDim)
         else SystemCards(vm)
         UpdateCard()
     }
@@ -100,13 +101,13 @@ fun PerformanceTab(vm: RemoteViewModel) {
 @Composable
 private fun SystemCards(vm: RemoteViewModel) {
     val s = vm.stats
-    BrightnessCard(vm)
+    if (vm.hasBrightness) BrightnessCard(vm)
     SleepCard(vm)
     RotationCard(vm)
     PlayerCard(vm)
     ScreenshotCard(vm)
     if (s == null) {
-        Text("Membaca data...", color = TextDim)
+        Text(stringResource(R.string.reading_data), color = TextDim)
         return
     }
     Meter("CPU", "${s.cpuPercent}%", s.cpuPercent / 100f)
@@ -114,9 +115,9 @@ private fun SystemCards(vm: RemoteViewModel) {
     Meter("RAM", "${s.memUsedMb} / ${s.memTotalMb} MB", s.memUsedMb.toFloat() / s.memTotalMb.coerceAtLeast(1), TextDim)
 
     Card {
-        Text("Proses paling berat", color = Color.White, fontSize = 16.sp, fontWeight = FontWeight.SemiBold)
+        Text(stringResource(R.string.top_processes), color = Color.White, fontSize = 16.sp, fontWeight = FontWeight.SemiBold)
         Spacer(Modifier.height(8.dp))
-        if (s.top.isEmpty()) Text("Memuat...", color = TextDim, fontSize = 13.sp)
+        if (s.top.isEmpty()) Text(stringResource(R.string.loading), color = TextDim, fontSize = 13.sp)
         s.top.forEach { p ->
             Row(Modifier.fillMaxWidth().padding(vertical = 4.dp)) {
                 Text(p.name, color = Color.White, fontSize = 14.sp, maxLines = 1, overflow = TextOverflow.Ellipsis, modifier = Modifier.weight(1f))
@@ -127,7 +128,7 @@ private fun SystemCards(vm: RemoteViewModel) {
             }
         }
     }
-    Text("Diperbarui tiap 2 detik, daftar proses tiap 6 detik.", color = TextDim, fontSize = 12.sp)
+    Text(stringResource(R.string.refresh_hint), color = TextDim, fontSize = 12.sp)
 }
 
 private const val LATEST_RELEASE = "https://api.github.com/repos/OcatZ0/tv-remote/releases/latest"
@@ -164,20 +165,20 @@ private fun UpdateCard() {
     Card {
         Row(verticalAlignment = Alignment.CenterVertically) {
             Column(Modifier.weight(1f)) {
-                Text("Versi app", color = TextDim, fontSize = 14.sp)
+                Text(stringResource(R.string.app_version), color = TextDim, fontSize = 14.sp)
                 Text(current, color = Color.White, fontSize = 17.sp, fontWeight = FontWeight.SemiBold)
             }
             if (checking) CircularProgressIndicator(Modifier.size(20.dp), strokeWidth = 2.dp)
-            else Chip("Cek update") {
+            else Chip(stringResource(R.string.check_update)) {
                 checking = true
                 message = null
                 scope.launch {
                     withContext(Dispatchers.IO) { runCatching { latestRelease() } }
                         .onSuccess { release ->
                             newer = release.takeIf { isNewer(it.version, current) }
-                            if (newer == null) message = "Sudah versi terbaru."
+                            if (newer == null) message = context.getString(R.string.up_to_date)
                         }
-                        .onFailure { message = "Gagal cek update, periksa internet HP." }
+                        .onFailure { message = context.getString(R.string.update_failed) }
                     checking = false
                 }
             }
@@ -185,12 +186,12 @@ private fun UpdateCard() {
         newer?.let { release ->
             Spacer(Modifier.height(10.dp))
             Row(verticalAlignment = Alignment.CenterVertically) {
-                Text("Versi ${release.version} tersedia", color = Accent, fontSize = 14.sp, modifier = Modifier.weight(1f))
-                Chip("Download") {
+                Text(stringResource(R.string.version_available, release.version), color = Accent, fontSize = 14.sp, modifier = Modifier.weight(1f))
+                Chip(stringResource(R.string.download)) {
                     try {
                         context.startActivity(Intent(Intent.ACTION_VIEW, Uri.parse(release.url)))
                     } catch (e: android.content.ActivityNotFoundException) {
-                        Toast.makeText(context, "Tidak ada browser untuk membuka link", Toast.LENGTH_SHORT).show()
+                        Toast.makeText(context, R.string.no_browser, Toast.LENGTH_SHORT).show()
                     }
                 }
             }
@@ -232,7 +233,7 @@ private fun BrightnessCard(vm: RemoteViewModel) {
     val shown = if (dragging) value else (vm.brightness ?: 0).toFloat()
     Card {
         Row(verticalAlignment = Alignment.CenterVertically) {
-            Text("Brightness lampu", color = TextDim, fontSize = 14.sp, modifier = Modifier.weight(1f))
+            Text(stringResource(R.string.brightness), color = TextDim, fontSize = 14.sp, modifier = Modifier.weight(1f))
             EditableNumber(if (vm.brightness == null) "-" else shown.toInt().toString(), vm.brightness != null) { typing = true }
         }
         // Sent while dragging: the socket write is instant, so the lamp follows the finger.
@@ -249,7 +250,7 @@ private fun BrightnessCard(vm: RemoteViewModel) {
             colors = SliderDefaults.colors(thumbColor = Accent, activeTrackColor = Accent),
         )
     }
-    if (typing) NumberInput("Brightness lampu", shown.toInt(), 100, onDismiss = { typing = false }) { vm.setBrightness(it); typing = false }
+    if (typing) NumberInput(stringResource(R.string.brightness), shown.toInt(), 100, onDismiss = { typing = false }) { vm.setBrightness(it); typing = false }
 }
 
 /** A slider's value that opens [NumberInput] when tapped. */
@@ -258,7 +259,7 @@ fun EditableNumber(text: String, enabled: Boolean, onClick: () -> Unit) = Text(
     text, color = Color.White, fontSize = 22.sp, fontWeight = FontWeight.SemiBold,
     modifier = Modifier
         .clip(RoundedCornerShape(8.dp))
-        .clickable(enabled = enabled, onClickLabel = "Ketik nilai", onClick = onClick)
+        .clickable(enabled = enabled, onClickLabel = stringResource(R.string.type_value), onClick = onClick)
         .background(SurfaceHigh)
         .padding(horizontal = 10.dp, vertical = 2.dp),
 )
@@ -278,48 +279,48 @@ fun NumberInput(title: String, current: Int, max: Int, onDismiss: () -> Unit, on
                 value = text,
                 onValueChange = { next -> if (next.text.length <= 4 && next.text.all { it.isDigit() || it == '-' }) text = next },
                 singleLine = true,
-                supportingText = { Text("0 sampai $max") },
+                supportingText = { Text(stringResource(R.string.range_hint, max)) },
                 keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Number, imeAction = ImeAction.Done),
                 keyboardActions = KeyboardActions(onDone = { submit() }),
                 modifier = Modifier.focusRequester(focus),
             )
         },
-        confirmButton = { TextButton(onClick = { submit() }) { Text("Atur", color = Accent) } },
-        dismissButton = { TextButton(onClick = onDismiss) { Text("Batal", color = TextDim) } },
+        confirmButton = { TextButton(onClick = { submit() }) { Text(stringResource(R.string.set), color = Accent) } },
+        dismissButton = { TextButton(onClick = onDismiss) { Text(stringResource(R.string.cancel), color = TextDim) } },
     )
 }
 
 @Composable
 private fun SleepCard(vm: RemoteViewModel) {
     Card {
-        Text("Sleep timer", color = TextDim, fontSize = 14.sp)
+        Text(stringResource(R.string.sleep_timer), color = TextDim, fontSize = 14.sp)
         Spacer(Modifier.height(6.dp))
         val until = vm.sleepUntil
         Text(
-            if (until == null) "Tidak aktif"
-            else "Proyektor mati jam " + SimpleDateFormat("HH:mm", Locale.getDefault()).format(Date(until)),
+            if (until == null) stringResource(R.string.timer_off)
+            else stringResource(R.string.tv_off_at, SimpleDateFormat("HH:mm", Locale.getDefault()).format(Date(until))),
             color = if (until == null) Color.White else Accent, fontSize = 17.sp, fontWeight = FontWeight.SemiBold,
         )
         Spacer(Modifier.height(8.dp))
         Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-            listOf(15, 30, 60, 90).forEach { minutes -> Chip("$minutes m") { vm.setSleep(minutes) } }
-            if (until != null) Chip("Batal", Danger) { vm.setSleep(null) }
+            listOf(15, 30, 60, 90).forEach { minutes -> Chip(stringResource(R.string.minutes_short, minutes)) { vm.setSleep(minutes) } }
+            if (until != null) Chip(stringResource(R.string.cancel), Danger) { vm.setSleep(null) }
         }
     }
 }
 
 // 90 and 270 only turn the picture sideways on this landscape-only projector, so they are left out.
-private val ROTATIONS = listOf(0 to "Normal", 180 to "Terbalik (plafon)")
+private val ROTATIONS = listOf(0 to R.string.rotation_normal, 180 to R.string.rotation_flipped)
 
 @Composable
 private fun RotationCard(vm: RemoteViewModel) {
     Card {
-        Text("Rotasi layar", color = TextDim, fontSize = 14.sp)
+        Text(stringResource(R.string.screen_rotation), color = TextDim, fontSize = 14.sp)
         Spacer(Modifier.height(8.dp))
         Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
             ROTATIONS.forEach { (degrees, label) ->
                 val selected = vm.rotation == degrees
-                Chip(label, if (selected) Accent else SurfaceHigh, if (selected) OnAccent else Color.White) { vm.setRotation(degrees) }
+                Chip(stringResource(label), if (selected) Accent else SurfaceHigh, if (selected) OnAccent else Color.White) { vm.setRotation(degrees) }
             }
         }
     }
@@ -330,7 +331,7 @@ private val PLAYERS = listOf(PLAYER_SMARTTUBE to "SmartTube", PLAYER_YOUTUBE to 
 @Composable
 private fun PlayerCard(vm: RemoteViewModel) {
     Card {
-        Text("Pemutar video", color = TextDim, fontSize = 14.sp)
+        Text(stringResource(R.string.video_player), color = TextDim, fontSize = 14.sp)
         Spacer(Modifier.height(8.dp))
         Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
             PLAYERS.forEach { (value, label) ->
@@ -340,7 +341,7 @@ private fun PlayerCard(vm: RemoteViewModel) {
         }
         if (vm.player == PLAYER_SMARTTUBE && vm.hasSmartTube == false) {
             Spacer(Modifier.height(8.dp))
-            Text("SmartTube tidak terpasang di TV ini, link dibuka di YouTube.", color = TextDim, fontSize = 12.sp)
+            Text(stringResource(R.string.smarttube_missing), color = TextDim, fontSize = 12.sp)
         }
     }
 }
@@ -350,15 +351,15 @@ private fun ScreenshotCard(vm: RemoteViewModel) {
     var enlarged by remember { mutableStateOf(false) }
     Card {
         Row(verticalAlignment = Alignment.CenterVertically) {
-            Text("Layar proyektor", color = TextDim, fontSize = 14.sp, modifier = Modifier.weight(1f))
+            Text(stringResource(R.string.tv_screen), color = TextDim, fontSize = 14.sp, modifier = Modifier.weight(1f))
             if (vm.shooting) CircularProgressIndicator(Modifier.size(20.dp), strokeWidth = 2.dp)
-            else Chip("Ambil") { vm.takeScreenshot() }
+            else Chip(stringResource(R.string.capture)) { vm.takeScreenshot() }
         }
         vm.screenshot?.let {
             Spacer(Modifier.height(10.dp))
             Image(
-                it, contentDescription = "Layar proyektor", contentScale = ContentScale.FillWidth,
-                modifier = Modifier.fillMaxWidth().clip(RoundedCornerShape(10.dp)).clickable(onClickLabel = "Perbesar") { enlarged = true },
+                it, contentDescription = stringResource(R.string.tv_screen), contentScale = ContentScale.FillWidth,
+                modifier = Modifier.fillMaxWidth().clip(RoundedCornerShape(10.dp)).clickable(onClickLabel = stringResource(R.string.enlarge)) { enlarged = true },
             )
         }
     }
@@ -369,12 +370,12 @@ private fun ScreenshotCard(vm: RemoteViewModel) {
                 Modifier
                     .fillMaxSize()
                     .background(Color.Black.copy(alpha = 0.85f))
-                    .clickable(onClickLabel = "Tutup") { enlarged = false },
+                    .clickable(onClickLabel = stringResource(R.string.close)) { enlarged = false },
                 contentAlignment = Alignment.Center,
             ) {
                 // Taps on the picture itself are swallowed so only the backdrop closes it.
                 Image(
-                    shot, contentDescription = "Layar proyektor", contentScale = ContentScale.Fit,
+                    shot, contentDescription = stringResource(R.string.tv_screen), contentScale = ContentScale.Fit,
                     modifier = Modifier.fillMaxWidth().padding(12.dp).clip(RoundedCornerShape(10.dp)).pointerInput(Unit) { detectTapGestures { } },
                 )
             }

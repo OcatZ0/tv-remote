@@ -1,5 +1,6 @@
 package id.imperium.tvremote
 
+import androidx.compose.ui.res.stringResource
 import android.view.View
 import androidx.compose.foundation.layout.offset
 import androidx.compose.ui.draw.drawBehind
@@ -110,10 +111,10 @@ fun RemoteTab(vm: RemoteViewModel) {
         horizontalAlignment = Alignment.CenterHorizontally,
     ) {
         Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceBetween) {
-            ActionButton(Icons.Filled.PowerSettingsNew, "Power", tint = Danger) { confirmPower = true }
-            ActionButton(Icons.Filled.Keyboard, "Keyboard", highlighted = keyboard) { keyboard = !keyboard }
-            ActionButton(Icons.Filled.TouchApp, "Touchpad", highlighted = touchpad) { touchpad = !touchpad }
-            ActionButton(Icons.Filled.Tune, "Gambar") { vm.openPictureSettings() }
+            ActionButton(Icons.Filled.PowerSettingsNew, stringResource(R.string.power), tint = Danger) { confirmPower = true }
+            ActionButton(Icons.Filled.Keyboard, stringResource(R.string.keyboard), highlighted = keyboard) { keyboard = !keyboard }
+            ActionButton(Icons.Filled.TouchApp, stringResource(R.string.touchpad), highlighted = touchpad) { touchpad = !touchpad }
+            if (vm.hasPictureSettings) ActionButton(Icons.Filled.Tune, stringResource(R.string.picture)) { vm.openPictureSettings() }
         }
 
 
@@ -123,20 +124,20 @@ fun RemoteTab(vm: RemoteViewModel) {
         }
 
         Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceBetween) {
-            RemoteKey(vm, KeyEvent.KEYCODE_BACK, Icons.AutoMirrored.Filled.ArrowBack, "Back", size = keySize)
-            RemoteKey(vm, KeyEvent.KEYCODE_HOME, Icons.Filled.Home, "Home", size = keySize)
-            RemoteKey(vm, KeyEvent.KEYCODE_VOLUME_MUTE, Icons.AutoMirrored.Filled.VolumeOff, "Mute", size = keySize)
+            RemoteKey(vm, KeyEvent.KEYCODE_BACK, Icons.AutoMirrored.Filled.ArrowBack, stringResource(R.string.back), size = keySize)
+            RemoteKey(vm, KeyEvent.KEYCODE_HOME, Icons.Filled.Home, stringResource(R.string.home), size = keySize)
+            RemoteKey(vm, KeyEvent.KEYCODE_VOLUME_MUTE, Icons.AutoMirrored.Filled.VolumeOff, stringResource(R.string.mute), size = keySize)
         }
         Spacer(Modifier.height(rowGap))
         Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceBetween) {
-            RemoteKey(vm, KeyEvent.KEYCODE_MEDIA_REWIND, Icons.Filled.FastRewind, "Mundur", size = keySize)
-            RemoteKey(vm, KeyEvent.KEYCODE_MEDIA_PLAY_PAUSE, Icons.Filled.PlayArrow, "Play/Pause", size = keySize)
-            RemoteKey(vm, KeyEvent.KEYCODE_MEDIA_FAST_FORWARD, Icons.Filled.FastForward, "Maju", size = keySize)
+            RemoteKey(vm, KeyEvent.KEYCODE_MEDIA_REWIND, Icons.Filled.FastRewind, stringResource(R.string.rewind), size = keySize)
+            RemoteKey(vm, KeyEvent.KEYCODE_MEDIA_PLAY_PAUSE, Icons.Filled.PlayArrow, stringResource(R.string.play_pause), size = keySize)
+            RemoteKey(vm, KeyEvent.KEYCODE_MEDIA_FAST_FORWARD, Icons.Filled.FastForward, stringResource(R.string.fast_forward), size = keySize)
         }
         Spacer(Modifier.height(rowGap))
         Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(14.dp)) {
-            RemoteKey(vm, KeyEvent.KEYCODE_VOLUME_DOWN, Icons.AutoMirrored.Filled.VolumeDown, "Volume turun", Modifier.weight(1f), RoundedCornerShape(20.dp), keySize)
-            RemoteKey(vm, KeyEvent.KEYCODE_VOLUME_UP, Icons.AutoMirrored.Filled.VolumeUp, "Volume naik", Modifier.weight(1f), RoundedCornerShape(20.dp), keySize)
+            RemoteKey(vm, KeyEvent.KEYCODE_VOLUME_DOWN, Icons.AutoMirrored.Filled.VolumeDown, stringResource(R.string.volume_down), Modifier.weight(1f), RoundedCornerShape(20.dp), keySize)
+            RemoteKey(vm, KeyEvent.KEYCODE_VOLUME_UP, Icons.AutoMirrored.Filled.VolumeUp, stringResource(R.string.volume_up), Modifier.weight(1f), RoundedCornerShape(20.dp), keySize)
         }
     }
 
@@ -149,13 +150,13 @@ fun RemoteTab(vm: RemoteViewModel) {
     if (confirmPower) {
         AlertDialog(
             onDismissRequest = { confirmPower = false },
-            title = { Text("Power") },
-            text = { Text("Sleep bisa dibangunkan lagi dari app ini. Power Off mematikan proyektor total, nyalakan lagi pakai tombol fisik.") },
+            title = { Text(stringResource(R.string.power)) },
+            text = { Text(stringResource(R.string.power_hint)) },
             confirmButton = {
-                TextButton(onClick = { vm.powerOff(); confirmPower = false }) { Text("Power Off", color = Danger) }
+                TextButton(onClick = { vm.powerOff(); confirmPower = false }) { Text(stringResource(R.string.power_off), color = Danger) }
             },
             dismissButton = {
-                TextButton(onClick = { vm.tap(KeyEvent.KEYCODE_POWER); confirmPower = false }) { Text("Sleep") }
+                TextButton(onClick = { vm.tap(KeyEvent.KEYCODE_POWER); confirmPower = false }) { Text(stringResource(R.string.sleep)) }
             },
         )
     }
@@ -177,6 +178,8 @@ private val DIRECTIONS = listOf(
 private fun DPad(vm: RemoteViewModel, diameter: Dp) {
     val view = LocalView.current
     val scope = rememberCoroutineScope()
+    val labels = DIRECTIONS.map { (key, _, _) -> stringResource(directionLabel(key)) }
+    val ok = stringResource(R.string.ok)
     var pressedKey by remember { mutableStateOf<Int?>(null) }
     // Laid out like a physical remote: four separate wedges around a raised OK, so the eye finds a direction without reading arrows.
     // The whole ring is the touch target, split by angle, so a thumb landing near a corner still hits a direction.
@@ -184,8 +187,8 @@ private fun DPad(vm: RemoteViewModel, diameter: Dp) {
         Modifier
             .size(diameter)
             .semantics {
-                customActions = DIRECTIONS.map { (key, _, _) -> CustomAccessibilityAction(directionLabel(key)) { vm.tap(key); true } } +
-                    CustomAccessibilityAction("OK") { vm.tap(KeyEvent.KEYCODE_DPAD_CENTER); true }
+                customActions = DIRECTIONS.mapIndexed { i, (key, _, _) -> CustomAccessibilityAction(labels[i]) { vm.tap(key); true } } +
+                    CustomAccessibilityAction(ok) { vm.tap(KeyEvent.KEYCODE_DPAD_CENTER); true }
             }
             .sendsKeys(vm, view, scope, Unit, onPressed = { pressedKey = it }) { pos, size ->
                 val radius = size.width / 2f
@@ -234,15 +237,15 @@ private fun DPad(vm: RemoteViewModel, diameter: Dp) {
                 .clip(CircleShape)
                 .background(if (okPressed) lerp(Accent, Color.White, 0.25f) else Accent),
             contentAlignment = Alignment.Center,
-        ) { Text("OK", color = OnAccent, fontSize = 24.sp * scale, fontWeight = FontWeight.Bold) }
+        ) { Text(stringResource(R.string.ok), color = OnAccent, fontSize = 24.sp * scale, fontWeight = FontWeight.Bold) }
     }
 }
 
 private fun directionLabel(key: Int) = when (key) {
-    KeyEvent.KEYCODE_DPAD_UP -> "Atas"
-    KeyEvent.KEYCODE_DPAD_RIGHT -> "Kanan"
-    KeyEvent.KEYCODE_DPAD_DOWN -> "Bawah"
-    else -> "Kiri"
+    KeyEvent.KEYCODE_DPAD_UP -> R.string.up
+    KeyEvent.KEYCODE_DPAD_RIGHT -> R.string.right
+    KeyEvent.KEYCODE_DPAD_DOWN -> R.string.down
+    else -> R.string.left
 }
 
 private const val CURSOR_COUNTS_PER_DP = 2f
@@ -307,7 +310,7 @@ private fun Touchpad(vm: RemoteViewModel) {
         contentAlignment = Alignment.Center,
     ) {
         Text(
-            "Geser untuk kursor, ketuk untuk klik, dua jari untuk scroll",
+            stringResource(R.string.touchpad_hint),
             color = TextDim, fontSize = 13.sp, textAlign = TextAlign.Center,
             modifier = Modifier.padding(horizontal = 28.dp),
         )
@@ -332,14 +335,14 @@ private fun KeyboardPanel(vm: RemoteViewModel) {
                 vm.text(new.substring(common))
                 value = next.copy(selection = TextRange(new.length))
             },
-            placeholder = { Text("Ketik ke proyektor") },
+            placeholder = { Text(stringResource(R.string.type_to_tv)) },
             singleLine = true,
             keyboardOptions = KeyboardOptions(imeAction = ImeAction.Send),
             keyboardActions = KeyboardActions(onSend = { vm.tap(KeyEvent.KEYCODE_ENTER); value = TextFieldValue("") }),
             modifier = Modifier.weight(1f).focusRequester(focus),
         )
-        ActionButton(Icons.AutoMirrored.Filled.Backspace, "Hapus", small = true) { vm.tap(KeyEvent.KEYCODE_DEL) }
-        ActionButton(Icons.AutoMirrored.Filled.KeyboardReturn, "Enter", small = true) {
+        ActionButton(Icons.AutoMirrored.Filled.Backspace, stringResource(R.string.delete), small = true) { vm.tap(KeyEvent.KEYCODE_DEL) }
+        ActionButton(Icons.AutoMirrored.Filled.KeyboardReturn, stringResource(R.string.enter), small = true) {
             vm.tap(KeyEvent.KEYCODE_ENTER)
             value = TextFieldValue("")
         }

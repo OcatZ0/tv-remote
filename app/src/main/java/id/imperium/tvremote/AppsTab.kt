@@ -1,5 +1,6 @@
 package id.imperium.tvremote
 
+import androidx.compose.ui.res.stringResource
 import androidx.compose.foundation.border
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.foundation.Image
@@ -51,10 +52,10 @@ fun AppsTab(vm: RemoteViewModel) {
         verticalArrangement = Arrangement.spacedBy(12.dp),
         modifier = Modifier.fillMaxSize(),
     ) {
-        item(span = { GridItemSpan(2) }) { SectionTitle("Favorit") }
+        item(span = { GridItemSpan(2) }) { SectionTitle(stringResource(R.string.favorites)) }
         if (favorites.isEmpty()) {
             item(span = { GridItemSpan(2) }) {
-                Text("Tekan bintang di daftar bawah untuk menambah favorit.", color = TextDim, fontSize = 13.sp)
+                Text(stringResource(R.string.favorites_hint), color = TextDim, fontSize = 13.sp)
             }
         }
         items(favorites, key = { "fav-" + it.component }) { app ->
@@ -76,15 +77,15 @@ fun AppsTab(vm: RemoteViewModel) {
 
         item(span = { GridItemSpan(2) }) {
             Row(verticalAlignment = Alignment.CenterVertically) {
-                SectionTitle("Semua aplikasi", Modifier.weight(1f))
+                SectionTitle(stringResource(R.string.all_apps), Modifier.weight(1f))
                 IconButton(onClick = { vm.loadApps() }, enabled = vm.connected) {
-                    Icon(Icons.Filled.Refresh, contentDescription = "Muat ulang", tint = TextDim)
+                    Icon(Icons.Filled.Refresh, contentDescription = stringResource(R.string.reload), tint = TextDim)
                 }
             }
         }
         if (vm.apps.isEmpty()) {
             item(span = { GridItemSpan(2) }) {
-                Text(if (vm.connected) "Memuat..." else "Hubungkan dulu ke proyektor.", color = TextDim, fontSize = 13.sp)
+                Text(if (vm.connected) stringResource(R.string.loading) else stringResource(R.string.connect_first), color = TextDim, fontSize = 13.sp)
             }
         }
         items(vm.apps, key = { it.component }, span = { GridItemSpan(2) }) { app ->
@@ -104,7 +105,7 @@ fun AppsTab(vm: RemoteViewModel) {
                 IconButton(onClick = { vm.toggleFavorite(app) }) {
                     Icon(
                         if (fav) Icons.Filled.Star else Icons.Filled.StarBorder,
-                        contentDescription = if (fav) "Hapus dari favorit" else "Tambah ke favorit",
+                        contentDescription = if (fav) stringResource(R.string.remove_favorite) else stringResource(R.string.add_favorite),
                         tint = if (fav) Accent else TextDim,
                     )
                 }

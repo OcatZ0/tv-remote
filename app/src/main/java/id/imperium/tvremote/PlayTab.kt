@@ -1,5 +1,6 @@
 package id.imperium.tvremote
 
+import androidx.compose.ui.res.stringResource
 import androidx.compose.material.icons.filled.Repeat
 import androidx.compose.material.icons.filled.RepeatOne
 import androidx.compose.material.icons.filled.Shuffle
@@ -70,9 +71,9 @@ import kotlinx.coroutines.withContext
 
 // SmartTube PlayerData.mPlaybackMode values.
 private val PLAYBACK_MODES = listOf(
-    Triple(3, "Ulang 1 lagu", Icons.Filled.RepeatOne),
-    Triple(2, "Lanjut terus", Icons.Filled.Repeat),
-    Triple(4, "Acak", Icons.Filled.Shuffle),
+    Triple(3, R.string.mode_repeat_one, Icons.Filled.RepeatOne),
+    Triple(2, R.string.mode_continuous, Icons.Filled.Repeat),
+    Triple(4, R.string.mode_shuffle, Icons.Filled.Shuffle),
 )
 
 @Composable
@@ -102,12 +103,13 @@ fun PlayTab(vm: RemoteViewModel) {
     ) {
         item { NowPlayingCard(vm) }
         item { VolumeCard(vm) }
-        if (vm.usesSmartTube) item { ModeCard(vm) }
+        // The mode lives in SmartTube's private files, which only root can edit.
+        if (vm.usesSmartTube && vm.hasRoot) item { ModeCard(vm) }
         item {
             OutlinedTextField(
                 value = query,
                 onValueChange = { query = it },
-                placeholder = { Text("Cari lagu atau video YouTube") },
+                placeholder = { Text(stringResource(R.string.search_placeholder)) },
                 singleLine = true,
                 leadingIcon = { Icon(Icons.Filled.Search, contentDescription = null) },
                 trailingIcon = { if (vm.searching) CircularProgressIndicator(Modifier.size(20.dp), strokeWidth = 2.dp) },
@@ -163,15 +165,15 @@ private fun NowPlayingCard(vm: RemoteViewModel) {
         Column(Modifier.padding(20.dp)) {
             Text(
                 when {
-                    np == null -> "Belum ada yang diputar"
-                    np.playing -> "Sedang diputar"
-                    else -> "Dijeda"
+                    np == null -> stringResource(R.string.nothing_playing)
+                    np.playing -> stringResource(R.string.now_playing)
+                    else -> stringResource(R.string.paused)
                 },
                 color = if (np?.playing == true) Accent else TextDim, fontSize = 13.sp, fontWeight = FontWeight.Medium,
             )
             Spacer(Modifier.height(10.dp))
             if (np == null) {
-                Text("Cari lagu di bawah, atau share link YouTube atau Spotify ke app ini.", color = Color.White, fontSize = 16.sp)
+                Text(stringResource(R.string.play_hint), color = Color.White, fontSize = 16.sp)
             } else {
                 thumb?.let {
                     Image(it, contentDescription = null, contentScale = ContentScale.Crop, modifier = Modifier.fillMaxWidth().aspectRatio(16f / 9f).clip(RoundedCornerShape(16.dp)))
@@ -182,9 +184,9 @@ private fun NowPlayingCard(vm: RemoteViewModel) {
             }
             Spacer(Modifier.height(16.dp))
             Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceEvenly, verticalAlignment = Alignment.CenterVertically) {
-                MediaButton(Icons.Filled.SkipPrevious, "Sebelumnya") { vm.tap(KeyEvent.KEYCODE_MEDIA_PREVIOUS) }
-                MediaButton(if (np?.playing == true) Icons.Filled.Pause else Icons.Filled.PlayArrow, "Play/Pause", big = true) { vm.tap(KeyEvent.KEYCODE_MEDIA_PLAY_PAUSE) }
-                MediaButton(Icons.Filled.SkipNext, "Berikutnya") { vm.tap(KeyEvent.KEYCODE_MEDIA_NEXT) }
+                MediaButton(Icons.Filled.SkipPrevious, stringResource(R.string.previous)) { vm.tap(KeyEvent.KEYCODE_MEDIA_PREVIOUS) }
+                MediaButton(if (np?.playing == true) Icons.Filled.Pause else Icons.Filled.PlayArrow, stringResource(R.string.play_pause), big = true) { vm.tap(KeyEvent.KEYCODE_MEDIA_PLAY_PAUSE) }
+                MediaButton(Icons.Filled.SkipNext, stringResource(R.string.next)) { vm.tap(KeyEvent.KEYCODE_MEDIA_NEXT) }
             }
         }
     }
@@ -201,7 +203,7 @@ private fun VolumeCard(vm: RemoteViewModel) {
         Row(verticalAlignment = Alignment.CenterVertically) {
             Icon(Icons.AutoMirrored.Filled.VolumeUp, contentDescription = null, tint = TextDim)
             Spacer(Modifier.width(8.dp))
-            Text("Volume", color = TextDim, fontSize = 14.sp, modifier = Modifier.weight(1f))
+            Text(stringResource(R.string.volume), color = TextDim, fontSize = 14.sp, modifier = Modifier.weight(1f))
             EditableNumber(if (vm.volume == null) "-" else shown.toInt().toString(), vm.volume != null) { typing = true }
         }
         Slider(
@@ -212,15 +214,15 @@ private fun VolumeCard(vm: RemoteViewModel) {
             enabled = vm.volume != null,
             colors = SliderDefaults.colors(thumbColor = Accent, activeTrackColor = Accent),
         )
-        Text("Tombol volume HP juga mengatur volume proyektor.", color = TextDim, fontSize = 12.sp)
+        Text(stringResource(R.string.volume_keys_hint), color = TextDim, fontSize = 12.sp)
     }
-    if (typing) NumberInput("Volume", shown.toInt(), vm.volumeMax, onDismiss = { typing = false }) { vm.setVolume(it); typing = false }
+    if (typing) NumberInput(stringResource(R.string.volume), shown.toInt(), vm.volumeMax, onDismiss = { typing = false }) { vm.setVolume(it); typing = false }
 }
 
 @Composable
 private fun ModeCard(vm: RemoteViewModel) {
     Card {
-        Text("Mode SmartTube", color = TextDim, fontSize = 14.sp)
+        Text(stringResource(R.string.smarttube_mode), color = TextDim, fontSize = 14.sp)
         Spacer(Modifier.height(8.dp))
         Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
             PLAYBACK_MODES.forEach { (mode, label, icon) ->
@@ -238,13 +240,13 @@ private fun ModeCard(vm: RemoteViewModel) {
                     Column(horizontalAlignment = Alignment.CenterHorizontally) {
                         Icon(icon, contentDescription = null, tint = content, modifier = Modifier.size(22.dp))
                         Spacer(Modifier.height(4.dp))
-                        Text(label, color = content, fontSize = 13.sp, fontWeight = if (selected) FontWeight.SemiBold else FontWeight.Normal)
+                        Text(stringResource(label), color = content, fontSize = 13.sp, fontWeight = if (selected) FontWeight.SemiBold else FontWeight.Normal)
                     }
                 }
             }
         }
         Spacer(Modifier.height(6.dp))
-        Text("Ganti mode akan membuka ulang SmartTube, video yang sedang main berhenti.", color = TextDim, fontSize = 12.sp)
+        Text(stringResource(R.string.mode_change_hint), color = TextDim, fontSize = 12.sp)
     }
 }
 
